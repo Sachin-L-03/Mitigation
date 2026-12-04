@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import torch
 
+from activations import ActivationExtractor
 from model import load_model_and_tokenizer
 from utils import load_and_validate_config
 
@@ -105,7 +106,7 @@ class ModelManager:
             "quantization": "4-bit NF4 (bnb)" if not self.mock_mode else "Mock Simulated",
         }
 
-    def generate(self, prompt: str, max_new_tokens: int = 64) -> Tuple[str, float]:
+    def generate(self, prompt: str, max_new_tokens: int = 384) -> Tuple[str, float]:
         """Generate a baseline completion for the given prompt.
         
         Returns:
@@ -125,7 +126,16 @@ class ModelManager:
             model.eval()
             device = next(model.parameters()).device
 
-            inputs = tokenizer(prompt, return_tensors="pt").to(device)
+            if hasattr(tokenizer, "apply_chat_template") and getattr(tokenizer, "chat_template", None):
+                formatted_prompt = tokenizer.apply_chat_template(
+                    [{"role": "user", "content": prompt}],
+                    tokenize=False,
+                    add_generation_prompt=True,
+                )
+            else:
+                formatted_prompt = prompt
+
+            inputs = tokenizer(formatted_prompt, return_tensors="pt").to(device)
             prompt_len = inputs["input_ids"].shape[1]
 
             if torch.cuda.is_available():
@@ -148,6 +158,144 @@ class ModelManager:
             gen_text = tokenizer.decode(gen_tokens, skip_special_tokens=True).strip()
 
             return gen_text, round(elapsed_ms, 2)
+
+    def generate_paraphrases_raw(
+        self,
+        prompt: str,
+        num_variants: int = 3,
+        max_new_tokens: int = 240,
+    ) -> Tuple[str, float, bool]:
+        """Use Qwen2.5-7B-Instruct chat template to generate meaning-preserving variants.
+
+        Returns:
+            Tuple of (raw_generated_text, latency_ms, used_real_model)
+        """
+        if not self.is_loaded:
+            self.load_model(self.config_path)
+
+        if self.mock_mode or self.model_bundle is None:
+            return "", 15.0, False
+
+        system_msg = (
+            "You are a strict text-rewriting tool. Your ONLY task is to rephrase an input prompt "
+            f"into {num_variants} semantically equivalent prompts (Lexical, Syntactic, Concise). "
+            "NEVER answer, solve, compute, or fulfill the input prompt. "
+            "Preserve every number, exponent, date, entity, unit, negation, and constraint verbatim. "
+            'Return ONLY valid JSON of the form {"variants": ["...", "...", "..."]}.'
+        )
+        few_shot_user = (
+            f'Rephrase this input prompt into {num_variants} equivalent prompts '
+            '(do NOT answer or solve it):\n"""What is 15% of 240?"""'
+        )
+        few_shot_assistant = (
+            '{"variants": ['
+            '"Calculate 15 percent of 240.", '
+            '"If a total quantity is 240, what value equals 15% of it?", '
+            '"Find 15% of 240."'
+            ']}'
+        )
+        if num_variants != 3:
+            few_shot_assistant = (
+                '{"variants": ['
+                + ", ".join(
+                    f'"Rephrase {i + 1}: What is 15% of 240?"'
+                    for i in range(num_variants)
+                )
+                + "]}"
+            )
+        user_msg = (
+            f'Rephrase this input prompt into {num_variants} equivalent prompts '
+            f'(do NOT answer or solve it):\n"""{prompt}"""'
+        )
+
+        with self._inference_lock:
+            model = self.model_bundle["model"]
+            tokenizer = self.model_bundle["tokenizer"]
+            model.eval()
+            device = next(model.parameters()).device
+
+            if hasattr(tokenizer, "apply_chat_template") and getattr(tokenizer, "chat_template", None):
+                messages = [
+                    {"role": "system", "content": system_msg},
+                    {"role": "user", "content": few_shot_user},
+                    {"role": "assistant", "content": few_shot_assistant},
+                    {"role": "user", "content": user_msg},
+                ]
+                formatted = tokenizer.apply_chat_template(
+                    messages,
+                    tokenize=False,
+                    add_generation_prompt=True,
+                )
+            else:
+                formatted = f"{system_msg}\n\n{few_shot_user}\n{few_shot_assistant}\n\n{user_msg}\n"
+
+            inputs = tokenizer(formatted, return_tensors="pt").to(device)
+            prompt_len = inputs["input_ids"].shape[1]
+
+            if torch.cuda.is_available():
+                torch.cuda.synchronize()
+            t0 = time.perf_counter()
+
+            with torch.no_grad():
+                output_ids = model.generate(
+                    **inputs,
+                    max_new_tokens=max_new_tokens,
+                    do_sample=False,
+                    pad_token_id=tokenizer.pad_token_id,
+                )
+
+            if torch.cuda.is_available():
+                torch.cuda.synchronize()
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+
+            gen_tokens = output_ids[0][prompt_len:]
+            gen_text = tokenizer.decode(gen_tokens, skip_special_tokens=True).strip()
+            return gen_text, round(elapsed_ms, 2), True
+
+    def extract_layer_activations(
+        self,
+        prompts: List[str],
+        target_layers: List[int],
+        token_position: str = "last",
+    ) -> Optional[Tuple[List[Dict[int, torch.Tensor]], float]]:
+        """Extract hidden-state activations across candidate layers for a prompt cohort.
+
+        Returns:
+            Tuple of (list of {layer_idx: 1D CPU Tensor}, elapsed_ms) or None in mock mode.
+        """
+        if not self.is_loaded:
+            self.load_model(self.config_path)
+
+        if self.mock_mode or self.model_bundle is None:
+            return None
+
+        with self._inference_lock:
+            model = self.model_bundle["model"]
+            tokenizer = self.model_bundle["tokenizer"]
+            model.eval()
+            device = next(model.parameters()).device
+
+            extractor = ActivationExtractor(
+                model=model,
+                target_layers=target_layers,
+                token_position=token_position,
+            )
+
+            if torch.cuda.is_available():
+                torch.cuda.synchronize()
+            t0 = time.perf_counter()
+
+            cohort_acts: List[Dict[int, torch.Tensor]] = []
+            for p_text in prompts:
+                inputs = tokenizer(p_text, return_tensors="pt").to(device)
+                acts = extractor.extract(inputs["input_ids"], inputs["attention_mask"])
+                cohort_acts.append({lyr: vec.squeeze(0).float() for lyr, vec in acts.items()})
+
+            if torch.cuda.is_available():
+                torch.cuda.synchronize()
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+
+            return cohort_acts, round(elapsed_ms, 2)
 
     def _mock_generate(self, prompt: str) -> Tuple[str, float]:
         """Deterministic mock generator matching real Qwen2.5 baseline behavior for quick testing."""

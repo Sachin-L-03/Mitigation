@@ -22,6 +22,7 @@ from src.mitigation.evidence_grounded_router import (
 )
 from src.mitigation.factual_risk_detector import EnhancedSemanticComparator
 from src.mitigation.metrics import compute_token_f1, normalize_text
+from src.service.layer_sensitivity_service import LayerSensitivityService
 from src.service.model_service import ModelManager
 
 logger = logging.getLogger("prompt_sensitivity.frontend.inference_service")
@@ -74,6 +75,7 @@ class InferenceService:
             })
 
         total_lat_ms = (time.perf_counter() - t_start) * 1000.0
+        layer_analysis = LayerSensitivityService.analyze_cohort(prompts)
 
         return {
             "session_id": session_id,
@@ -81,6 +83,7 @@ class InferenceService:
             "model_name": self.model_manager.model_name,
             "mock_mode": self.model_manager.mock_mode,
             "total_latency_ms": round(total_lat_ms, 2),
+            "layer_analysis": layer_analysis,
             "results": results,
             "reference_answer": clean_ref,
         }
@@ -92,6 +95,7 @@ class InferenceService:
         baseline_candidates: Optional[List[str]] = None,
         condition: str = "E4_combined",
         reference_answer: Optional[str] = None,
+        layer_analysis: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """Execute Phase 6 mitigation framework on the approved prompt set."""
         t_start = time.perf_counter()
@@ -100,6 +104,12 @@ class InferenceService:
         if not baseline_candidates or len(baseline_candidates) != len(prompts):
             base_run = self.run_baseline(session_id, prompts, reference_answer)
             baseline_candidates = [r["answer"] for r in base_run["results"]]
+            if layer_analysis is None:
+                layer_analysis = base_run.get("layer_analysis")
+
+        # Stage 3A: Layer-level sensitivity profiling & causal edit-layer selection
+        if layer_analysis is None:
+            layer_analysis = LayerSensitivityService.analyze_cohort(prompts)
 
         clean_ref = reference_answer.strip() if reference_answer and reference_answer.strip() else None
         gold_item = self._build_gold_item(clean_ref) if clean_ref else None
@@ -188,6 +198,7 @@ class InferenceService:
             "model_name": self.model_manager.model_name,
             "mock_mode": self.model_manager.mock_mode,
             "total_latency_ms": round(total_lat_ms, 2),
+            "layer_analysis": layer_analysis,
             "results": results,
             "reference_answer": clean_ref,
         }
@@ -209,6 +220,7 @@ class InferenceService:
             baseline_candidates=base_cands,
             condition=condition,
             reference_answer=reference_answer,
+            layer_analysis=base_resp.get("layer_analysis"),
         )
 
         metrics = self.compute_comparison_metrics(
@@ -223,6 +235,7 @@ class InferenceService:
             "reference_answer": reference_answer,
             "baseline": base_resp,
             "mitigation": mit_resp,
+            "layer_analysis": mit_resp.get("layer_analysis"),
             "metrics": metrics,
         }
 
@@ -240,17 +253,25 @@ class InferenceService:
         base_answers = [r.get("answer", "") for r in baseline_results]
         mit_answers = [r.get("answer", "") for r in mitigation_results]
 
-        # 1. Answer Consistency (Pairwise Token F1)
+        # 1. Answer Consistency (Pairwise Token F1) & N x N Pairwise Matrices
         base_f1_pairs = []
+        base_matrix = [[1.0] * n_prompts for _ in range(n_prompts)]
         for i in range(n_prompts):
             for j in range(i + 1, n_prompts):
-                base_f1_pairs.append(compute_token_f1(base_answers[i], base_answers[j]))
+                score = round(float(compute_token_f1(base_answers[i], base_answers[j])), 4)
+                base_f1_pairs.append(score)
+                base_matrix[i][j] = score
+                base_matrix[j][i] = score
         base_consistency = float(np.mean(base_f1_pairs)) if base_f1_pairs else 1.0
 
         mit_f1_pairs = []
+        mit_matrix = [[1.0] * n_prompts for _ in range(n_prompts)]
         for i in range(n_prompts):
             for j in range(i + 1, n_prompts):
-                mit_f1_pairs.append(compute_token_f1(mit_answers[i], mit_answers[j]))
+                score = round(float(compute_token_f1(mit_answers[i], mit_answers[j])), 4)
+                mit_f1_pairs.append(score)
+                mit_matrix[i][j] = score
+                mit_matrix[j][i] = score
         mit_consistency = float(np.mean(mit_f1_pairs)) if mit_f1_pairs else 1.0
 
         # 2. Factual Accuracy (if reference available)
@@ -315,6 +336,19 @@ class InferenceService:
             else:
                 path_counts["other"] += 1
 
+        # Per-prompt answer divergence profile (% divergence from rest of prompt cohort)
+        base_div_profile = []
+        mit_div_profile = []
+        for i in range(n_prompts):
+            if n_prompts > 1:
+                b_others = [base_matrix[i][j] for j in range(n_prompts) if j != i]
+                m_others = [mit_matrix[i][j] for j in range(n_prompts) if j != i]
+                base_div_profile.append(round((1.0 - float(np.mean(b_others))) * 100.0, 2))
+                mit_div_profile.append(round((1.0 - float(np.mean(m_others))) * 100.0, 2))
+            else:
+                base_div_profile.append(0.0)
+                mit_div_profile.append(0.0)
+
         return {
             "n_prompts": n_prompts,
             "consistency": {
@@ -343,6 +377,15 @@ class InferenceService:
                 "mean_verification_overhead_ms": round(mean_overhead, 2),
             },
             "verification_breakdown": path_counts,
+            "pairwise_matrices": {
+                "baseline": base_matrix,
+                "mitigation": mit_matrix,
+            },
+            "answer_divergence_profile": {
+                "labels": ["Original" if i == 0 else f"Variant {i}" for i in range(n_prompts)],
+                "baseline_pct": base_div_profile,
+                "mitigation_pct": mit_div_profile,
+            },
         }
 
     def _classify_semantic_relation(self, ans_a: str, ans_b: str) -> str:
