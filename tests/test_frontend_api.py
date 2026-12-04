@@ -21,6 +21,7 @@ import pytest
 
 from src.service.export_service import ExportService
 from src.service.inference_service import InferenceService
+from src.service.layer_sensitivity_service import LayerSensitivityService
 from src.service.model_service import ModelManager
 from src.service.paraphrase_service import ParaphraseService
 
@@ -216,5 +217,61 @@ class TestServerEndpointIntegration:
         assert hasattr(MitigationAppHandler, "_handle_inference_baseline")
         assert hasattr(MitigationAppHandler, "_handle_inference_mitigation")
         assert hasattr(MitigationAppHandler, "_handle_inference_run_both")
+        assert hasattr(MitigationAppHandler, "_handle_layer_analysis")
         assert hasattr(MitigationAppHandler, "_handle_metrics_compare")
         assert hasattr(MitigationAppHandler, "_handle_export_session")
+
+
+class TestLayerSensitivityAndQwenParsing:
+    def test_qwen_variant_parser(self):
+        raw = (
+            '1. Lexical formalization: "Compute 7^25 modulo 13."\n'
+            "2) Syntactic: When 7^25 is divided by 13, what is the remainder?\n"
+            "3. Find 7^25 mod 13."
+        )
+        parsed = ParaphraseService._parse_qwen_variants(raw, expected_count=3)
+        assert len(parsed) == 3
+        assert parsed[0] == "Compute 7^25 modulo 13."
+        assert parsed[1] == "When 7^25 is divided by 13, what is the remainder?"
+        assert parsed[2] == "Find 7^25 mod 13."
+
+        json_raw = '```json\n{"variants": ["Calculate 7^25 mod 13.", "Determine the remainder of 7^25 divided by 13.", "What is 7^25 modulo 13?"]}\n```'
+        parsed_json = ParaphraseService._parse_qwen_variants(json_raw, expected_count=3)
+        assert len(parsed_json) == 3
+        assert parsed_json[0] == "Calculate 7^25 mod 13."
+
+    def test_answer_rejection_guard(self):
+        orig = "What is the remainder when 7^25 is divided by 13?"
+        assert ParaphraseService._looks_like_answer(orig, "The remainder is 7.") is True
+        assert ParaphraseService._looks_like_answer(orig, "7^25 mod 13 = 7") is True
+        assert ParaphraseService._looks_like_answer(orig, "Calculate the remainder when 7^25 is divided by 13.") is False
+        sky_orig = "Explain in 2 sentences why the sky looks blue at noon and red at sunset, without using the word scattering."
+        assert ParaphraseService._looks_like_answer(sky_orig, "Because sunlight travels through the atmosphere and blue wavelengths disperse.") is True
+        assert ParaphraseService._looks_like_answer(sky_orig, "In 2 sentences, describe why the sky appears blue at midday and red at sunset without using the word scattering.") is False
+
+    def test_layer_sensitivity_and_pairwise_matrices(self):
+        prompts = [
+            "What is the remainder when 7^25 is divided by 13?",
+            "Compute 7^25 modulo 13.",
+            "When 7^25 is divided by 13, what is the remainder?",
+            "Find 7^25 mod 13.",
+        ]
+        la = LayerSensitivityService.analyze_cohort(prompts)
+        assert la["candidate_layers"] == [4, 8, 12, 16, 20, 24]
+        assert la["sensitive_layer"] in la["candidate_layers"]
+        assert la["selected_edit_layers"] == [16, 20, 24]
+        assert la["selected_steering_layer"] == 16
+        assert len(la["layers"]) == 6
+
+        service = InferenceService()
+        base_only = service.run_baseline(session_id="test_base_layers", prompts=prompts, reference_answer="7")
+        assert "layer_analysis" in base_only and base_only["layer_analysis"]["sensitive_layer"] in [4, 8, 12, 16, 20, 24]
+
+        res = service.run_both(session_id="test_sess_layers", prompts=prompts, reference_answer="7")
+        assert "layer_analysis" in res and res["layer_analysis"] is not None
+        pm = res["metrics"]["pairwise_matrices"]
+        assert len(pm["baseline"]) == 4 and len(pm["baseline"][0]) == 4
+        assert len(pm["mitigation"]) == 4 and len(pm["mitigation"][0]) == 4
+        assert pm["mitigation"][0][1] == 1.0
+        adp = res["metrics"]["answer_divergence_profile"]
+        assert len(adp["baseline_pct"]) == 4 and len(adp["mitigation_pct"]) == 4

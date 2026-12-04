@@ -3,312 +3,329 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Paraphrase Sensitivity Mitigation | Research Demonstration</title>
-  <meta name="description" content="Interactive research dashboard comparing baseline LLM prompt sensitivity against Phase 6 evidence-grounded verification.">
+  <title>Paraphrase Sensitivity Mitigation</title>
+  <meta name="description" content="Minimalist Gemini-style interface for Qwen 3-variant generation, baseline layer divergence, and mitigation evaluation.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <!-- System Diagnostic Header -->
-  <header class="app-header">
-    <div class="header-container">
-      <div class="brand">
-        <div class="brand-badge">RESEARCH PROTOTYPE</div>
-        <h1 class="brand-title">Paraphrase Sensitivity Mitigation</h1>
-        <p class="brand-subtitle">Compare baseline LLM responses with verification-based mitigation</p>
+  <!-- Minimalist Top Bar -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="topbar-brand">
+        <span class="brand-dot"></span>
+        <span class="brand-name">Paraphrase Sensitivity Mitigation</span>
       </div>
-
-      <div class="system-status-panel">
-        <div class="status-indicator">
+      <div class="topbar-meta">
+        <div class="status-chip" id="statusChip">
           <span class="status-dot" id="systemStatusDot"></span>
-          <span class="status-text" id="systemStatusText">Checking Hardware...</span>
+          <span id="systemStatusText">Checking GPU...</span>
+          <span class="chip-sep">·</span>
+          <span id="modelNameDisplay">Qwen2.5-7B</span>
+          <span class="chip-sep">·</span>
+          <span id="vramDisplay">0.0 GB</span>
         </div>
-        <div class="device-pill" id="devicePill">
-          <span class="pill-label">Model:</span>
-          <span class="pill-value" id="modelNameDisplay">Qwen/Qwen2.5-7B</span>
-        </div>
-        <div class="device-pill" id="vramPill">
-          <span class="pill-label">VRAM:</span>
-          <span class="pill-value" id="vramDisplay">0.0 GB</span>
-        </div>
-        <button id="btnOpenAbout" class="btn btn-secondary btn-sm" aria-label="About this research">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
-          Methodology
-        </button>
+        <button id="btnResetSession" class="icon-btn" title="New session" style="display: none;">New Chat</button>
+        <button id="btnOpenAbout" class="icon-btn" title="Methodology">Methodology</button>
       </div>
     </div>
   </header>
 
-  <!-- Main Container -->
-  <main class="main-layout">
-    <!-- Left Column: Input, Paraphrases & Controls -->
-    <section class="control-column">
-      
-      <!-- Preset Query Selector -->
-      <div class="card preset-card">
-        <div class="card-header-compact">
-          <span class="section-tag">PRESETS</span>
-          <h2 class="card-title-compact">Research Benchmark Presets</h2>
-        </div>
-        <div class="preset-chips" id="presetChips">
-          <button type="button" class="chip" data-preset="mod_arith">Modular Math</button>
-          <button type="button" class="chip" data-preset="signed_math">Signed Math</button>
-          <button type="button" class="chip" data-preset="date_duration">Historical Dates</button>
-          <button type="button" class="chip" data-preset="capital_city">Capital Entity</button>
-          <button type="button" class="chip" data-preset="percentage">Percentages</button>
-          <button type="button" class="chip" data-preset="periodic_table">Periodic Table</button>
-          <button type="button" class="chip" data-preset="ambiguous_query">Ambiguous Fallback</button>
-        </div>
+  <!-- Centered Minimalist Gemini-Style Chat Workspace -->
+  <main class="chat-workspace">
+
+    <!-- Empty-State Hero Greeting -->
+    <section class="hero-greeting" id="heroGreeting">
+      <h1 class="hero-title">Analyze Prompt Sensitivity</h1>
+      <p class="hero-sub">Enter a question below. Qwen2.5-7B generates 3 variants so you can inspect baseline layer divergence and apply our mitigation framework.</p>
+      <div class="preset-row" id="presetChips">
+        <button type="button" class="preset-pill" data-preset="mod_arith">7^25 mod 13</button>
+        <button type="button" class="preset-pill" data-preset="signed_math">(-3)^3 - (-2)^2</button>
+        <button type="button" class="preset-pill" data-preset="date_duration">1776 to 1789</button>
+        <button type="button" class="preset-pill" data-preset="capital_city">Capital of Australia</button>
+        <button type="button" class="preset-pill" data-preset="percentage">15% of 240</button>
+        <button type="button" class="preset-pill" data-preset="periodic_table">Fluorine Group</button>
+        <button type="button" class="preset-pill" data-preset="ambiguous_query">Ambiguous Query</button>
       </div>
+    </section>
 
-      <!-- Prompt Input Card -->
-      <div class="card input-card">
-        <div class="card-header">
-          <div class="card-badge">STEP 1</div>
-          <h2 class="card-title">Prompt Configuration</h2>
-        </div>
-
-        <div class="form-group">
-          <label for="promptInput" class="form-label">
-            Canonical Prompt
-            <span class="label-hint">The base query to analyze and paraphrase</span>
-          </label>
-          <textarea id="promptInput" class="form-textarea" rows="3" placeholder="Enter a factual, mathematical, or reasoning prompt... (e.g., What is the remainder when 7^25 is divided by 13?)"></textarea>
-        </div>
-
-        <div class="form-row">
-          <div class="form-group flex-1">
-            <label for="referenceAnswerInput" class="form-label">
-              Reference Answer <span class="badge-optional">Optional</span>
-            </label>
-            <input type="text" id="referenceAnswerInput" class="form-input" placeholder="e.g. 7, Canberra, 13 (for offline scoring only)">
-          </div>
-
-          <div class="form-group width-140">
-            <label for="paraphraseCount" class="form-label">Paraphrases</label>
-            <select id="paraphraseCount" class="form-select">
-              <option value="5" selected>5 Variants</option>
-              <option value="4">4 Variants</option>
+    <!-- Gemini-Style Chat Input Composer -->
+    <section class="composer-wrap" id="composerWrap">
+      <div class="gemini-composer">
+        <textarea id="promptInput" class="composer-textarea" rows="2" placeholder="Ask a question to generate 3 variants..."></textarea>
+        <div class="composer-footer">
+          <div class="composer-options">
+            <input type="text" id="referenceAnswerInput" class="mini-input" placeholder="Reference answer (optional)" aria-label="Optional reference answer">
+            <select id="mitigationCondition" class="mini-select" aria-label="Mitigation mode">
+              <option value="E4_combined" selected>Mitigation: E4 Combined</option>
+              <option value="E2_deterministic">E2: Deterministic AST</option>
+              <option value="E5_conservative">E5: Conservative Abstention</option>
+              <option value="E3_retrieval">E3: Evidence Retrieval</option>
+              <option value="E1_e3_router">E1: Medoid Consensus</option>
             </select>
           </div>
-        </div>
-
-        <div class="form-row">
-          <div class="form-group flex-1">
-            <label for="mitigationCondition" class="form-label">Mitigation Condition</label>
-            <select id="mitigationCondition" class="form-select">
-              <option value="E4_combined" selected>E4: Combined Verification (Deterministic + Retrieval + Verifier)</option>
-              <option value="E2_deterministic">E2: Deterministic AST & Calculation Tooling Only</option>
-              <option value="E5_conservative">E5: Conservative Abstention (High-Precision Fallback)</option>
-              <option value="E3_retrieval">E3: Evidence Retrieval Only</option>
-              <option value="E1_e3_router">E1: Risk-Aware Medoid Router Baseline</option>
-            </select>
-          </div>
-        </div>
-
-        <button id="btnGenerateParaphrases" class="btn btn-primary btn-block">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>
-          Generate Paraphrases
-        </button>
-      </div>
-
-      <!-- Paraphrase Review Card -->
-      <div class="card paraphrase-card" id="paraphraseCard" style="display: none;">
-        <div class="card-header">
-          <div class="card-badge">STEP 2</div>
-          <h2 class="card-title">Paraphrase Review & Editable Cohort</h2>
-          <span class="count-badge" id="paraphraseCountBadge">0 Variants</span>
-        </div>
-
-        <div class="notice-box" id="paraphraseNotice">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
-          <span>Automatic paraphrase validation is heuristic. Review and edit variants below to ensure meaning preservation before running.</span>
-        </div>
-
-        <div class="paraphrase-list" id="paraphraseList">
-          <!-- Dynamic paraphrase items inserted by app.js -->
-        </div>
-
-        <!-- Execution Action Buttons -->
-        <div class="execution-actions">
-          <button id="btnRunBoth" class="btn btn-accent btn-block">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
-            Run Both (Baseline & Mitigation)
+          <button id="btnGenerateParaphrases" class="btn-gemini-primary">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5L12 3z"/></svg>
+            Generate Variants
           </button>
-          <div class="button-subgroup">
-            <button id="btnRunBaseline" class="btn btn-secondary flex-1">Run Baseline Only</button>
-            <button id="btnRunMitigation" class="btn btn-secondary flex-1">Run Mitigation Only</button>
-            <button id="btnResetSession" class="btn btn-outline" title="Reset Session">Reset</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Progressive Chat Thread -->
+    <div class="chat-thread" id="chatThread" style="display: none;">
+
+      <!-- User Question Echo -->
+      <div class="user-message-row">
+        <div class="user-bubble" id="userQuestionEcho"></div>
+      </div>
+
+      <!-- 3 Variant Cards + Run Baseline / Run Both Mitigation Buttons -->
+      <section class="thread-block" id="variantsSection" style="display: none;">
+        <div class="block-header">
+          <div class="block-title-group">
+            <span class="ai-sparkle">✦</span>
+            <h2 class="block-title">3 Generated Variants</h2>
+            <span class="subtle-tag" id="generatorSourceBadge">Qwen2.5-7B</span>
           </div>
+          <span class="subtle-time" id="generatorLatencyText"></span>
         </div>
 
-        <!-- Progress Indicator -->
-        <div class="progress-bar-container" id="progressBarContainer" style="display: none;">
-          <div class="progress-bar">
+        <div class="variants-grid" id="variantsGrid">
+          <!-- 3 variant cards rendered here -->
+        </div>
+
+        <div class="run-actions-bar">
+          <button id="btnRunBaseline" class="btn-action btn-baseline">
+            Run Baseline
+          </button>
+          <button id="btnRunBoth" class="btn-action btn-mitigation">
+            Run Both · Mitigation
+          </button>
+        </div>
+
+        <div class="inline-progress" id="progressBarContainer" style="display: none;">
+          <div class="progress-track">
             <div class="progress-fill" id="progressFill"></div>
           </div>
-          <div class="progress-text" id="progressText">Executing live inference on prompt set...</div>
+          <span class="progress-label" id="progressText">Running...</span>
         </div>
-      </div>
-    </section>
+      </section>
 
-    <!-- Right Column: Side-by-Side Results & Dashboard -->
-    <section class="results-column">
-      <!-- Session Overview & Metric Dashboard -->
-      <div class="card metrics-card" id="metricsCard" style="display: none;">
-        <div class="card-header-split">
-          <div>
-            <span class="section-tag">EVALUATION DASHBOARD</span>
-            <h2 class="card-title">Live Comparison Metrics</h2>
-          </div>
-          <div class="export-actions">
-            <button id="btnExportJson" class="btn btn-sm btn-outline">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
-              Export JSON
-            </button>
-            <button id="btnExportCsv" class="btn btn-sm btn-outline">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
-              Export CSV
-            </button>
+      <!-- Baseline Output: Complete Variant Answers + Sensitive Layer Line Graph -->
+      <section class="thread-block" id="baselineSection" style="display: none;">
+        <div class="block-header">
+          <div class="block-title-group">
+            <span class="dot-tag baseline"></span>
+            <h2 class="block-title">Baseline Model Responses</h2>
+            <span class="subtle-tag" id="baselineMetaTag">Qwen2.5-7B Greedy</span>
           </div>
         </div>
 
-        <!-- Metric Grid -->
-        <div class="metric-grid">
-          <!-- Consistency Card -->
-          <div class="metric-box">
-            <div class="metric-title">Answer Consistency</div>
-            <div class="metric-comparison">
-              <div class="metric-col">
-                <span class="metric-sublabel">Baseline</span>
-                <span class="metric-number text-muted" id="metricBaseConsistency">--%</span>
-              </div>
-              <div class="metric-arrow">→</div>
-              <div class="metric-col">
-                <span class="metric-sublabel">Mitigated</span>
-                <span class="metric-number text-accent" id="metricMitConsistency">--%</span>
-              </div>
+        <div class="baseline-answers-grid" id="baselineAnswersGrid">
+          <!-- Complete answers for Original + 3 Variants -->
+        </div>
+
+        <!-- Layer Divergence Line Graph (Sensitive Layer) -->
+        <div class="chart-card" id="baselineLayerGraphCard">
+          <div class="chart-card-header">
+            <div>
+              <h3 class="chart-title">Where All 4 Prompts Diverge Across Layers (Sensitive Layer)</h3>
+              <p class="chart-subtitle">Mean cosine activation divergence of Original &amp; Variants 1–3 across transformer layers L4–L24</p>
             </div>
-            <div class="metric-footnote" id="metricConsistencyDiff">Pairwise Token F1 agreement</div>
-          </div>
-
-          <!-- Factual Correctness Card -->
-          <div class="metric-box">
-            <div class="metric-title">Factual Correctness</div>
-            <div class="metric-comparison">
-              <div class="metric-col">
-                <span class="metric-sublabel">Baseline</span>
-                <span class="metric-number text-muted" id="metricBaseAcc">--</span>
-              </div>
-              <div class="metric-arrow">→</div>
-              <div class="metric-col">
-                <span class="metric-sublabel">Mitigated</span>
-                <span class="metric-number text-success" id="metricMitAcc">--</span>
-              </div>
+            <div class="layer-pill-group">
+              <span class="highlight-pill sensitive" id="baselineSensitivePill">Sensitive Layer: L--</span>
+              <span class="highlight-pill edit" id="baselineEditPill">Edit Layers: [16, 20, 24]</span>
             </div>
-            <div class="metric-footnote" id="metricAccFootnote">Supplied reference answer evaluation</div>
           </div>
+          <div class="svg-host" id="chartBaselineLayerLine"></div>
+        </div>
 
-          <!-- Contradictions Card -->
-          <div class="metric-box">
-            <div class="metric-title">Contradictions Resolved</div>
-            <div class="metric-val-center" id="metricContradictions">0</div>
-            <div class="metric-footnote" id="metricContradictionsFootnote">Baseline vs Mitigated conflict count</div>
-          </div>
+        <!-- Action Button directly after Baseline to run Mitigation -->
+        <div class="run-actions-bar" id="postBaselineActionRow">
+          <button id="btnRunMitigationAfterBaseline" class="btn-action btn-mitigation">
+            Run Mitigation Framework →
+          </button>
+          <span class="subtle-time">Applies layer selection &amp; verification over these baseline responses</span>
+        </div>
+      </section>
 
-          <!-- Latency Card -->
-          <div class="metric-box">
-            <div class="metric-title">Median Prompt Latency</div>
-            <div class="metric-comparison">
-              <div class="metric-col">
-                <span class="metric-sublabel">Baseline</span>
-                <span class="metric-number text-muted" id="metricBaseLatency">-- ms</span>
-              </div>
-              <div class="metric-arrow">→</div>
-              <div class="metric-col">
-                <span class="metric-sublabel">Mitigated</span>
-                <span class="metric-number text-info" id="metricMitLatency">-- ms</span>
-              </div>
-            </div>
-            <div class="metric-footnote" id="metricOverheadFootnote">Routing overhead: -- ms</div>
+      <!-- Mitigation Output: Consistency Gain + Side-by-Side Original vs Mitigated + Answer Divergence Line Graph + Visualizations Button -->
+      <section class="thread-block" id="mitigationSection" style="display: none;">
+        <div class="block-header">
+          <div class="block-title-group">
+            <span class="dot-tag mitigated"></span>
+            <h2 class="block-title">Mitigation Framework Results</h2>
+            <span class="subtle-tag" id="mitigationLayerSummaryTag">Sensitive: L-- · Edited: [16, 20, 24] · Steered: L16</span>
           </div>
         </div>
 
-        <!-- Verification Pathway Breakdown -->
-        <div class="pathway-container">
-          <div class="pathway-title">Verification Pathway Distribution</div>
-          <div class="pathway-bar" id="pathwayBar">
-            <div class="pathway-segment seg-deterministic" id="segDeterministic" title="Deterministic AST Tooling" style="width: 0%;"></div>
-            <div class="pathway-segment seg-evidence" id="segEvidence" title="Retrieved Evidence Grounding" style="width: 0%;"></div>
-            <div class="pathway-segment seg-consensus" id="segConsensus" title="Medoid Consensus Retained" style="width: 0%;"></div>
-            <div class="pathway-segment seg-abstention" id="segAbstention" title="Conservative Abstention" style="width: 0%;"></div>
+        <!-- Consistency Gain Strip -->
+        <div class="gain-strip">
+          <div class="gain-card">
+            <span class="gain-label">Baseline Consistency</span>
+            <span class="gain-value muted" id="metricBaseConsistency">--%</span>
           </div>
-          <div class="pathway-legend" id="pathwayLegend">
-            <!-- Dynamic legend injected by JS -->
+          <div class="gain-card">
+            <span class="gain-label">Mitigated Consistency</span>
+            <span class="gain-value accent" id="metricMitConsistency">--%</span>
+          </div>
+          <div class="gain-card gain-highlight">
+            <span class="gain-label">Consistency Gain</span>
+            <span class="gain-value success" id="metricConsistencyGain">+0.0 pp</span>
+          </div>
+          <div class="gain-card" id="accuracyGainCard">
+            <span class="gain-label">Factual Accuracy</span>
+            <span class="gain-value" id="metricAccuracySummary">--</span>
           </div>
         </div>
-      </div>
 
-      <!-- Side-by-Side Comparison Container -->
-      <div class="card comparison-card" id="comparisonCard" style="display: none;">
-        <div class="card-header">
-          <div class="card-badge">STEP 3</div>
-          <h2 class="card-title">Side-by-Side Response Comparison</h2>
-        </div>
-
+        <!-- Side-by-Side: Original Baseline vs Mitigated Response -->
         <div class="comparison-list" id="comparisonList">
-          <!-- Dynamically populated paired response cards -->
+          <!-- Side-by-side cards rendered here -->
         </div>
-      </div>
 
-      <!-- Empty State Banner -->
-      <div class="empty-state-card" id="emptyStateCard">
-        <div class="empty-state-icon">
-          <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><line x1="9" y1="3" x2="9" y2="21"></line><path d="M14 9h4"></path><path d="M14 15h4"></path></svg>
+        <!-- Prompt Answer Divergence Line Graph: Baseline vs After Mitigation -->
+        <div class="chart-card">
+          <div class="chart-card-header">
+            <div>
+              <h3 class="chart-title">Prompt Answer Divergence: Baseline vs. After Mitigation</h3>
+              <p class="chart-subtitle">Cross-variant answer divergence (%) per prompt before and after mitigation logic</p>
+            </div>
+            <span class="highlight-pill success" id="divergenceReductionTag">Agreement Stabilized</span>
+          </div>
+          <div class="svg-host" id="chartAnswerDivergenceLine"></div>
         </div>
-        <h3 class="empty-state-title">No Active Comparison</h3>
-        <p class="empty-state-desc">Enter a prompt on the left or select a research benchmark preset, generate paraphrases, and click <strong>Run Both</strong> to inspect live comparative responses side-by-side.</p>
-      </div>
 
-    </section>
+        <!-- Separate Visualizations Button at the End -->
+        <div class="viz-cta-row">
+          <button id="btnToggleVisualizations" class="btn-visualizations">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg>
+            <span id="btnToggleVizLabel">Show Visualizations</span>
+          </button>
+          <div class="export-group">
+            <button id="btnExportJson" class="btn-ghost-sm">Export JSON</button>
+            <button id="btnExportCsv" class="btn-ghost-sm">Export CSV</button>
+          </div>
+        </div>
+
+        <!-- Expandable Full Visualizations Drawer -->
+        <div class="visualizations-drawer" id="visualizationsSection" style="display: none;">
+
+          <!-- 1. Sensitive & Selected Edit Layers Breakdown -->
+          <div class="viz-section-card">
+            <div class="chart-card-header">
+              <div>
+                <h3 class="chart-title">Sensitive Layer Discovery &amp; Selected Edit Layers</h3>
+                <p class="chart-subtitle">Live activation divergence vs. audited causal specificity across L4–L24</p>
+              </div>
+              <span class="subtle-tag" id="layerAnalysisModeBadge">Live GPU Activations</span>
+            </div>
+
+            <div class="layer-kpi-grid">
+              <div class="layer-kpi-box kpi-sensitive">
+                <div class="layer-kpi-label">Live Sensitive Layer</div>
+                <div class="layer-kpi-value" id="kpiLiveSensitiveLayer">Layer --</div>
+                <div class="layer-kpi-sub" id="kpiLiveSensitiveSub">--</div>
+              </div>
+              <div class="layer-kpi-box kpi-causal">
+                <div class="layer-kpi-label">Audited Causal Peak</div>
+                <div class="layer-kpi-value" id="kpiCausalPeakLayer">Layer --</div>
+                <div class="layer-kpi-sub" id="kpiCausalPeakSub">--</div>
+              </div>
+              <div class="layer-kpi-box kpi-edit">
+                <div class="layer-kpi-label">Selected Edit Layers (LoRA)</div>
+                <div class="layer-kpi-value" id="kpiSelectedEditLayers">[16, 20, 24]</div>
+                <div class="layer-kpi-sub" id="kpiSelectedEditSub">--</div>
+              </div>
+              <div class="layer-kpi-box kpi-steer">
+                <div class="layer-kpi-label">Selected Steering Layer</div>
+                <div class="layer-kpi-value" id="kpiSelectedSteerLayer">Layer 16</div>
+                <div class="layer-kpi-sub" id="kpiSelectedSteerSub">--</div>
+              </div>
+            </div>
+
+            <div class="viz-two-col">
+              <div class="viz-panel">
+                <div class="viz-panel-title">Layer Sensitivity vs. Causal Specificity</div>
+                <div class="svg-host" id="chartLayerSensitivity"></div>
+              </div>
+              <div class="viz-panel">
+                <div class="viz-panel-title">Variant × Layer Representation Shift Heatmap</div>
+                <div class="svg-host" id="chartVariantLayerHeatmap"></div>
+              </div>
+            </div>
+
+            <div class="layer-table-wrap">
+              <table class="layer-table">
+                <thead>
+                  <tr>
+                    <th>Layer</th>
+                    <th>Live Divergence</th>
+                    <th>Causal Specificity</th>
+                    <th>Causal Restoration</th>
+                    <th>Separation Ratio</th>
+                    <th>Role</th>
+                  </tr>
+                </thead>
+                <tbody id="layerAttributionBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- 2. Performance, Latency, Pairwise Heatmaps & Pathway Breakdown -->
+          <div class="viz-section-card">
+            <div class="viz-two-col">
+              <div class="viz-panel">
+                <div class="viz-panel-title">Baseline vs. Mitigated Performance (%)</div>
+                <div class="svg-host" id="chartPerformanceComparison"></div>
+              </div>
+              <div class="viz-panel">
+                <div class="viz-panel-title">Per-Variant Latency Profile (ms)</div>
+                <div class="svg-host" id="chartLatencyProfile"></div>
+              </div>
+            </div>
+
+            <div class="viz-panel" style="margin-top: 14px;">
+              <div class="viz-panel-title">Pairwise Answer Agreement Heatmaps (4 × 4 Token F1 Similarity)</div>
+              <div class="heatmap-pair-host" id="chartPairwiseHeatmaps"></div>
+            </div>
+
+            <div class="pathway-container">
+              <div class="pathway-title">Verification Pathway Distribution</div>
+              <div class="pathway-bar">
+                <div class="pathway-segment seg-deterministic" id="segDeterministic" style="width: 0%;"></div>
+                <div class="pathway-segment seg-evidence" id="segEvidence" style="width: 0%;"></div>
+                <div class="pathway-segment seg-consensus" id="segConsensus" style="width: 0%;"></div>
+                <div class="pathway-segment seg-abstention" id="segAbstention" style="width: 0%;"></div>
+              </div>
+              <div class="pathway-legend" id="pathwayLegend"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+    </div>
   </main>
 
-  <!-- Research Transparency / Methodology Modal -->
+  <!-- Methodology Modal -->
   <div class="modal-backdrop" id="aboutModal" style="display: none;">
     <div class="modal-card">
       <div class="modal-header">
-        <h2 class="modal-title">About This Research Demonstration</h2>
+        <h2 class="modal-title">Methodology</h2>
         <button id="btnCloseModal" class="btn-close" aria-label="Close modal">&times;</button>
       </div>
       <div class="modal-body">
-        <div class="modal-section">
-          <h3>Experimental Framework</h3>
-          <p>This application demonstrates the <strong>Prompt Sensitivity Hybrid Mitigation Framework</strong> developed across Phases 1–6 of this research project.</p>
-          <ul>
-            <li><strong>Baseline Execution:</strong> The unmitigated base model (<code>Qwen/Qwen2.5-7B-Instruct</code> in 4-bit NF4) generates completions independently for each prompt variant using greedy decoding.</li>
-            <li><strong>Mitigated Execution:</strong> The exact same approved prompt cohort is evaluated via the <strong>Phase 6 Evidence-Grounded Router</strong>, which applies multi-path verification (Path A Deterministic AST formalization, Path B SQLite FTS5 evidence retrieval, and Path C verification harmonization).</li>
-          </ul>
-        </div>
-
-        <div class="modal-section">
-          <h3>Scientific Transparency & Boundaries</h3>
-          <ul>
-            <li><strong>Live Inference:</strong> All answers and latencies displayed are generated in real-time during your session; they are not pre-cached static summaries.</li>
-            <li><strong>Consistency vs. Correctness:</strong> High consistency (answering similarly across paraphrases) does not guarantee factual correctness. In fact, systematic models frequently exhibit <em>unanimous false consensus</em>, which our deterministic tooling is specifically designed to correct.</li>
-            <li><strong>Local Evidence Corpus:</strong> Evidence retrieval is backed by a local SQLite FTS5 index curated for verified benchmarks. Open-domain queries outside the index fallback safely to consensus or conservative abstention.</li>
-            <li><strong>Exploratory Sessions:</strong> Single-session prompts illustrate behavioral mechanisms but do not replace the formal 450-cluster audited benchmark.</li>
-          </ul>
-        </div>
-
-        <div class="modal-section">
-          <h3>Export & Provenance</h3>
-          <p>Session exports are saved to <code>outputs/session_exports/</code> in CSV or JSON format. Historical Phase 1–6 evaluation results and benchmark prediction records are never overwritten.</p>
-        </div>
+        <ul>
+          <li><strong>1. Qwen 3-Variant Generation:</strong> <code>Qwen/Qwen2.5-7B-Instruct</code> generates 3 meaning-preserving variants of your question.</li>
+          <li><strong>2. Baseline Model + Layer Divergence:</strong> Unmitigated greedy decoding runs across all prompts while profiling residual-stream activations across layers <code>[4, 8, 12, 16, 20, 24]</code> to locate the sensitive divergence peak.</li>
+          <li><strong>3. Mitigation Framework:</strong> Combines CREME layer-aware edit selection (LoRA layers <code>[16, 20, 24]</code> + steering layer <code>16</code>) with Phase 6 multi-path verification (Deterministic AST, SQLite FTS5 Retrieval, and Support Verification), reporting consistency gain and cross-variant answer divergence.</li>
+        </ul>
       </div>
       <div class="modal-footer">
-        <button id="btnCloseModalBtn" class="btn btn-secondary">Close</button>
+        <button id="btnCloseModalBtn" class="btn-ghost-sm">Close</button>
       </div>
     </div>
   </div>

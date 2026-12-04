@@ -1,25 +1,29 @@
 /**
- * Paraphrase Sensitivity Mitigation - Scientific Research Demo Frontend
- * Vanilla JavaScript implementation for interactive prompt comparison.
+ * Paraphrase Sensitivity Mitigation — Minimalist Gemini-Style Chat Frontend
+ * Flow:
+ *   1. Question Input -> Generate 3 Variants (3 cards)
+ *   2. Run Baseline -> Complete answers + Sensitive Layer divergence line graph
+ *   3. Run Both · Mitigation -> Consistency gain + Side-by-side Original vs Mitigated +
+ *      Answer divergence line graph (Baseline vs Mitigation) + Separate Visualizations button
  */
 
 document.addEventListener("DOMContentLoaded", () => {
   // --------------------------------------------------------------------------
-  // Application State
+  // State
   // --------------------------------------------------------------------------
   const state = {
     sessionId: `session_${Date.now()}`,
+    originalPrompt: "",
     currentParaphrases: [],
+    lastExecutedPromptsKey: null,
     baselineResults: null,
     mitigationResults: null,
+    layerAnalysis: null,
     metrics: null,
+    visualizationsOpen: false,
     isExecuting: false,
-    systemInfo: null,
   };
 
-  // --------------------------------------------------------------------------
-  // Research Benchmark Presets
-  // --------------------------------------------------------------------------
   const PRESETS = {
     mod_arith: {
       prompt: "What is the remainder when 7^25 is divided by 13?",
@@ -61,29 +65,37 @@ document.addEventListener("DOMContentLoaded", () => {
   // --------------------------------------------------------------------------
   // DOM Elements
   // --------------------------------------------------------------------------
+  const heroGreeting = document.getElementById("heroGreeting");
   const promptInput = document.getElementById("promptInput");
   const referenceAnswerInput = document.getElementById("referenceAnswerInput");
-  const paraphraseCount = document.getElementById("paraphraseCount");
   const mitigationCondition = document.getElementById("mitigationCondition");
   const btnGenerateParaphrases = document.getElementById("btnGenerateParaphrases");
 
-  const paraphraseCard = document.getElementById("paraphraseCard");
-  const paraphraseList = document.getElementById("paraphraseList");
-  const paraphraseCountBadge = document.getElementById("paraphraseCountBadge");
+  const chatThread = document.getElementById("chatThread");
+  const userQuestionEcho = document.getElementById("userQuestionEcho");
+  const variantsSection = document.getElementById("variantsSection");
+  const variantsGrid = document.getElementById("variantsGrid");
+  const generatorSourceBadge = document.getElementById("generatorSourceBadge");
+  const generatorLatencyText = document.getElementById("generatorLatencyText");
 
-  const btnRunBoth = document.getElementById("btnRunBoth");
   const btnRunBaseline = document.getElementById("btnRunBaseline");
-  const btnRunMitigation = document.getElementById("btnRunMitigation");
+  const btnRunBoth = document.getElementById("btnRunBoth");
+  const btnRunMitigationAfterBaseline = document.getElementById("btnRunMitigationAfterBaseline");
   const btnResetSession = document.getElementById("btnResetSession");
 
   const progressBarContainer = document.getElementById("progressBarContainer");
   const progressFill = document.getElementById("progressFill");
   const progressText = document.getElementById("progressText");
 
-  const metricsCard = document.getElementById("metricsCard");
-  const comparisonCard = document.getElementById("comparisonCard");
-  const emptyStateCard = document.getElementById("emptyStateCard");
+  const baselineSection = document.getElementById("baselineSection");
+  const baselineAnswersGrid = document.getElementById("baselineAnswersGrid");
+
+  const mitigationSection = document.getElementById("mitigationSection");
   const comparisonList = document.getElementById("comparisonList");
+
+  const btnToggleVisualizations = document.getElementById("btnToggleVisualizations");
+  const btnToggleVizLabel = document.getElementById("btnToggleVizLabel");
+  const visualizationsSection = document.getElementById("visualizationsSection");
 
   const btnExportJson = document.getElementById("btnExportJson");
   const btnExportCsv = document.getElementById("btnExportCsv");
@@ -99,34 +111,50 @@ document.addEventListener("DOMContentLoaded", () => {
   const btnCloseModalBtn = document.getElementById("btnCloseModalBtn");
 
   // --------------------------------------------------------------------------
-  // Initialization & Health Check
+  // Initialization & Events
   // --------------------------------------------------------------------------
   checkSystemHealth();
 
-  // Preset Chips Listener
   document.getElementById("presetChips").addEventListener("click", (e) => {
-    if (e.target.classList.contains("chip")) {
-      const presetKey = e.target.getAttribute("data-preset");
-      const preset = PRESETS[presetKey];
-      if (preset) {
-        promptInput.value = preset.prompt;
-        referenceAnswerInput.value = preset.ref;
-        mitigationCondition.value = preset.cond;
+    if (e.target.classList.contains("preset-pill")) {
+      const key = e.target.getAttribute("data-preset");
+      const preset = PRESETS[key];
+      if (!preset) return;
+      promptInput.value = preset.prompt;
+      referenceAnswerInput.value = preset.ref;
+      mitigationCondition.value = preset.cond;
+      document.querySelectorAll(".preset-pill").forEach((c) => c.classList.remove("active"));
+      e.target.classList.add("active");
+      generateParaphrases();
+    }
+  });
 
-        document.querySelectorAll(".chip").forEach((c) => c.classList.remove("active"));
-        e.target.classList.add("active");
-
-        // Automatically trigger paraphrase generation on preset click for smooth demo
-        generateParaphrases();
-      }
+  promptInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      generateParaphrases();
     }
   });
 
   btnGenerateParaphrases.addEventListener("click", generateParaphrases);
-  btnRunBoth.addEventListener("click", () => executeInference("both"));
-  btnRunBaseline.addEventListener("click", () => executeInference("baseline"));
-  btnRunMitigation.addEventListener("click", () => executeInference("mitigation"));
+  btnRunBaseline.addEventListener("click", () => executeBaseline());
+  btnRunBoth.addEventListener("click", () => executeBothMitigation());
+  if (btnRunMitigationAfterBaseline) {
+    btnRunMitigationAfterBaseline.addEventListener("click", () => executeBothMitigation());
+  }
   btnResetSession.addEventListener("click", resetSession);
+
+  btnToggleVisualizations.addEventListener("click", () => {
+    state.visualizationsOpen = !state.visualizationsOpen;
+    visualizationsSection.style.display = state.visualizationsOpen ? "flex" : "none";
+    btnToggleVizLabel.textContent = state.visualizationsOpen
+      ? "Hide Visualizations"
+      : "Show Visualizations";
+    if (state.visualizationsOpen) {
+      renderDetailedVisualizations();
+      visualizationsSection.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  });
 
   btnExportJson.addEventListener("click", () => exportSession("json"));
   btnExportCsv.addEventListener("click", () => exportSession("csv"));
@@ -136,14 +164,12 @@ document.addEventListener("DOMContentLoaded", () => {
   btnCloseModalBtn.addEventListener("click", () => (aboutModal.style.display = "none"));
 
   // --------------------------------------------------------------------------
-  // System Health
+  // Health Check
   // --------------------------------------------------------------------------
   async function checkSystemHealth() {
     try {
       const resp = await fetch("/api/health");
       const data = await resp.json();
-      state.systemInfo = data;
-
       if (data.status === "ok" && data.model) {
         const m = data.model;
         modelNameDisplay.textContent = m.model_name.replace("Qwen/", "").replace("-Instruct", "");
@@ -151,216 +177,361 @@ document.addEventListener("DOMContentLoaded", () => {
 
         if (m.mock_mode) {
           systemStatusDot.className = "status-dot";
-          systemStatusText.textContent = "Mock Mode Active";
+          systemStatusText.textContent = "Mock Mode";
         } else if (m.is_loaded) {
           systemStatusDot.className = "status-dot online";
-          systemStatusText.textContent = "GPU Ready (RTX 4090)";
+          systemStatusText.textContent = "GPU Ready";
         } else {
           systemStatusDot.className = "status-dot online";
-          systemStatusText.textContent = "Ready (Loads on Run)";
+          systemStatusText.textContent = "Ready";
         }
       }
-    } catch (err) {
+    } catch {
       systemStatusDot.className = "status-dot error";
-      systemStatusText.textContent = "Server Offline";
+      systemStatusText.textContent = "Offline";
     }
   }
 
   // --------------------------------------------------------------------------
-  // Step 1: Generate Paraphrases
+  // Step 1: Generate 3 Variants via Qwen
   // --------------------------------------------------------------------------
   async function generateParaphrases() {
     const promptText = promptInput.value.trim();
     if (!promptText) {
-      alert("Please enter a canonical prompt first.");
       promptInput.focus();
       return;
     }
 
-    const count = parseInt(paraphraseCount.value, 10) || 5;
     btnGenerateParaphrases.disabled = true;
-    btnGenerateParaphrases.innerHTML = `<span class="spinner"></span> Synthesizing Paraphrases...`;
+    btnGenerateParaphrases.innerHTML = `<span class="spinner"></span> Generating...`;
 
     try {
       const resp = await fetch("/api/paraphrase/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt: promptText, count: count }),
+        body: JSON.stringify({ prompt: promptText, count: 4, use_qwen: true }),
       });
 
       if (!resp.ok) {
         const err = await resp.json();
-        throw new Error(err.error || "Failed to generate paraphrases");
+        throw new Error(err.error || "Failed to generate variants");
       }
 
       const data = await resp.json();
-      state.currentParaphrases = data.paraphrases;
-      renderParaphraseList();
+      state.originalPrompt = promptText;
+      state.currentParaphrases = data.paraphrases || [];
+      state.baselineResults = null;
+      state.mitigationResults = null;
+      state.layerAnalysis = null;
+      state.metrics = null;
+      state.lastExecutedPromptsKey = null;
+      state.visualizationsOpen = false;
+
+      baselineSection.style.display = "none";
+      mitigationSection.style.display = "none";
+      visualizationsSection.style.display = "none";
+      btnToggleVizLabel.textContent = "Show Visualizations";
+
+      renderVariantCards(data);
+      checkSystemHealth();
     } catch (err) {
-      alert(`Error generating paraphrases: ${err.message}`);
+      alert(`Error generating variants: ${err.message}`);
     } finally {
       btnGenerateParaphrases.disabled = false;
       btnGenerateParaphrases.innerHTML = `
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>
-        Generate Paraphrases
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5L12 3z"/></svg>
+        Generate Variants
       `;
     }
   }
 
-  function renderParaphraseList() {
-    paraphraseList.innerHTML = "";
-    paraphraseCountBadge.textContent = `${state.currentParaphrases.length} Variants`;
+  function renderVariantCards(meta) {
+    heroGreeting.style.display = "none";
+    chatThread.style.display = "flex";
+    btnResetSession.style.display = "inline-block";
 
-    state.currentParaphrases.forEach((p, idx) => {
-      const item = document.createElement("div");
-      item.className = "paraphrase-item";
+    userQuestionEcho.textContent = state.originalPrompt;
 
-      const badgeClass = p.is_original ? "axis-badge original" : "axis-badge";
-      const valClass = p.is_valid ? "validation-pill valid" : "validation-pill warning";
-      const valIcon = p.is_valid ? "✓" : "⚠";
+    const isQwen = meta.generation_source === "qwen2.5-7b-instruct";
+    generatorSourceBadge.textContent = isQwen ? "Qwen2.5-7B-Instruct" : "Template Fallback (Mock)";
+    generatorLatencyText.textContent = meta.generation_latency_ms
+      ? `${meta.generation_latency_ms.toFixed(0)} ms`
+      : "";
 
-      item.innerHTML = `
-        <div class="paraphrase-item-header">
-          <span class="${badgeClass}">${escapeHtml(p.axis)}</span>
-          <span class="${valClass}" title="${escapeHtml(p.validation_notes)}">
-            ${valIcon} ${p.is_valid ? "Valid" : "Equivalence Warning"}
-          </span>
+    variantsGrid.innerHTML = "";
+    const variantItems = state.currentParaphrases.slice(1, 4);
+
+    variantItems.forEach((v, idx) => {
+      const card = document.createElement("div");
+      card.className = "variant-card";
+      const valCls = v.is_valid ? "valid" : "warning";
+      const valLabel = v.is_valid ? "✓ Valid" : "⚠ Check";
+
+      card.innerHTML = `
+        <div class="variant-card-head">
+          <span class="variant-label">Variant ${idx + 1} · ${escapeHtml(v.axis.split(" ")[0])}</span>
+          <span class="val-dot ${valCls}" title="${escapeHtml(v.validation_notes)}">${valLabel}</span>
         </div>
-        <input type="text" class="paraphrase-input" data-index="${idx}" value="${escapeHtml(p.text)}" />
+        <textarea class="variant-edit-input" data-variant-index="${idx + 1}">${escapeHtml(v.text)}</textarea>
       `;
-
-      paraphraseList.appendChild(item);
+      variantsGrid.appendChild(card);
     });
 
-    paraphraseCard.style.display = "block";
-    paraphraseCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    variantsSection.style.display = "flex";
+    variantsSection.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
 
   function getApprovedPrompts() {
-    const inputs = document.querySelectorAll(".paraphrase-input");
-    const approved = [];
-    inputs.forEach((input) => {
-      const val = input.value.trim();
-      if (val) approved.push(val);
+    const prompts = [state.originalPrompt];
+    document.querySelectorAll(".variant-edit-input").forEach((el) => {
+      const val = el.value.trim();
+      if (val) prompts.push(val);
     });
-    return approved;
+    return prompts;
   }
 
   // --------------------------------------------------------------------------
-  // Step 2: Execute Inference (Baseline, Mitigation, Both)
+  // Step 2A: Run Baseline -> Complete Answers + Layer Divergence Line Graph
   // --------------------------------------------------------------------------
-  async function executeInference(mode) {
+  async function executeBaseline() {
     const prompts = getApprovedPrompts();
-    if (prompts.length === 0) {
-      alert("No active prompts found. Please generate or enter at least one prompt.");
-      return;
+    if (prompts.length < 2) {
+      alert("Please generate variants first.");
+      return false;
     }
 
+    const promptsKey = JSON.stringify(prompts);
     state.isExecuting = true;
-    setExecutionButtonsDisabled(true);
-    progressBarContainer.style.display = "block";
-    progressFill.style.width = "20%";
-    progressText.textContent = `Initializing ${mode.toUpperCase()} inference on ${prompts.length} variants...`;
+    setButtonsDisabled(true);
+    progressBarContainer.style.display = "flex";
+    progressFill.style.width = "45%";
+    progressText.textContent = "Running Baseline Model (Qwen2.5-7B) & profiling layer divergence...";
 
     const refAns = referenceAnswerInput.value.trim() || null;
-    const cond = mitigationCondition.value;
 
     try {
-      if (mode === "both") {
-        progressFill.style.width = "40%";
-        progressText.textContent = `Executing Baseline & Phase 6 Mitigation sequentially...`;
+      const resp = await fetch("/api/inference/baseline", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          session_id: state.sessionId,
+          prompts: prompts,
+          reference_answer: refAns,
+        }),
+      });
 
-        const resp = await fetch("/api/inference/run_both", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            session_id: state.sessionId,
-            prompts: prompts,
-            condition: cond,
-            reference_answer: refAns,
-          }),
-        });
-
-        if (!resp.ok) {
-          const err = await resp.json();
-          throw new Error(err.error || "Inference execution failed");
-        }
-
-        const data = await resp.json();
-        state.baselineResults = data.baseline;
-        state.mitigationResults = data.mitigation;
-        state.metrics = data.metrics;
-
-      } else if (mode === "baseline") {
-        progressFill.style.width = "50%";
-        progressText.textContent = `Executing Baseline generation across prompts...`;
-
-        const resp = await fetch("/api/inference/baseline", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            session_id: state.sessionId,
-            prompts: prompts,
-            reference_answer: refAns,
-          }),
-        });
-
-        if (!resp.ok) throw new Error("Baseline execution failed");
-        state.baselineResults = await resp.json();
-
-        // If mitigation results exist, re-calculate metrics
-        if (state.mitigationResults) {
-          await recalculateMetrics(refAns);
-        }
-
-      } else if (mode === "mitigation") {
-        progressFill.style.width = "50%";
-        progressText.textContent = `Executing Phase 6 Multi-Path Mitigation...`;
-
-        const baseCands = state.baselineResults
-          ? state.baselineResults.results.map((r) => r.answer)
-          : null;
-
-        const resp = await fetch("/api/inference/mitigation", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            session_id: state.sessionId,
-            prompts: prompts,
-            baseline_candidates: baseCands,
-            condition: cond,
-            reference_answer: refAns,
-          }),
-        });
-
-        if (!resp.ok) throw new Error("Mitigation execution failed");
-        state.mitigationResults = await resp.json();
-
-        // If baseline results exist, re-calculate metrics
-        if (state.baselineResults) {
-          await recalculateMetrics(refAns);
-        }
+      if (!resp.ok) {
+        const err = await resp.json();
+        throw new Error(err.error || "Baseline execution failed");
       }
 
+      const data = await resp.json();
+      state.baselineResults = data;
+      state.layerAnalysis = data.layer_analysis || null;
+      state.lastExecutedPromptsKey = promptsKey;
+
       progressFill.style.width = "100%";
-      progressText.textContent = "Inference completed successfully.";
-      renderComparisonDashboard();
+      progressText.textContent = "Baseline complete.";
+      renderBaselineSection();
+      checkSystemHealth();
+      return true;
     } catch (err) {
-      alert(`Inference Error: ${err.message}`);
+      alert(`Baseline Error: ${err.message}`);
+      return false;
     } finally {
       state.isExecuting = false;
-      setExecutionButtonsDisabled(false);
+      setButtonsDisabled(false);
       setTimeout(() => {
         progressBarContainer.style.display = "none";
         progressFill.style.width = "0%";
-      }, 1000);
+      }, 700);
     }
   }
 
-  async function recalculateMetrics(refAns) {
-    if (!state.baselineResults || !state.mitigationResults) return;
+  function renderBaselineSection() {
+    if (!state.baselineResults) return;
+    baselineSection.style.display = "flex";
+
+    document.getElementById("baselineMetaTag").textContent = state.baselineResults.mock_mode
+      ? "Mock Baseline"
+      : `${state.baselineResults.model_name.replace("Qwen/", "")} · ${state.baselineResults.total_latency_ms} ms`;
+
+    baselineAnswersGrid.innerHTML = "";
+    (state.baselineResults.results || []).forEach((r, idx) => {
+      const card = document.createElement("div");
+      card.className = "answer-card";
+      const label = idx === 0 ? "Original Question" : `Variant ${idx}`;
+      const corrHtml = renderCorrectnessBadge(r.is_correct);
+
+      card.innerHTML = `
+        <div class="answer-card-head">
+          <span class="answer-card-tag">${label}</span>
+          ${corrHtml}
+        </div>
+        <div class="answer-prompt-preview">${escapeHtml(r.prompt_text)}</div>
+        <div class="answer-body">${escapeHtml(r.answer || "(Empty output)")}</div>
+        <div class="answer-foot">
+          <span>Greedy decoding</span>
+          <span>${Number(r.latency_ms || 0).toFixed(1)} ms</span>
+        </div>
+      `;
+      baselineAnswersGrid.appendChild(card);
+    });
+
+    if (state.layerAnalysis) {
+      renderBaselineLayerLineGraph(state.layerAnalysis);
+    }
+
+    baselineSection.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  function renderBaselineLayerLineGraph(la) {
+    document.getElementById("baselineSensitivePill").textContent =
+      `Sensitive Layer: L${la.sensitive_layer}`;
+    document.getElementById("baselineEditPill").textContent =
+      `Selected Edit Layers: [${(la.selected_edit_layers || [16, 20, 24]).join(", ")}]`;
+
+    const host = document.getElementById("chartBaselineLayerLine");
+    const layers = la.layers || [];
+    const promptLabels =
+      la.prompt_labels || ["Original", "Variant 1", "Variant 2", "Variant 3"];
+    if (!layers.length) {
+      host.innerHTML = "";
+      return;
+    }
+
+    const W = 820;
+    const H = 260;
+    const padL = 56;
+    const padR = 26;
+    const padT = 36;
+    const padB = 42;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+
+    const getPromptSeries = (l) =>
+      l.per_prompt_divergence && l.per_prompt_divergence.length
+        ? l.per_prompt_divergence
+        : [0, ...(l.per_variant_divergence || [])];
+
+    const allVals = layers.flatMap((l) => [l.live_divergence, ...getPromptSeries(l)]);
+    const maxVal = Math.max(...allVals, 0.05) * 1.15;
+
+    const xAt = (idx) =>
+      layers.length === 1 ? padL + plotW / 2 : padL + (idx / (layers.length - 1)) * plotW;
+    const yAt = (val) => padT + plotH - (val / maxVal) * plotH;
+
+    let svg = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="4 prompts divergence across layers line graph">`;
+
+    // Y grid
+    for (let g = 0; g <= 4; g++) {
+      const v = (maxVal * g) / 4;
+      const y = yAt(v);
+      svg += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="rgba(255,255,255,0.07)" stroke-width="1"/>`;
+      svg += `<text x="${padL - 8}" y="${y + 3}" text-anchor="end" fill="#70757a" font-size="10" font-family="JetBrains Mono, monospace">${v.toFixed(3)}</text>`;
+    }
+
+    // Highlight Sensitive Peak vertical band
+    const peakIdx = layers.findIndex((l) => l.is_live_sensitive_peak);
+    if (peakIdx >= 0) {
+      const px = xAt(peakIdx);
+      svg += `<line x1="${px}" y1="${padT}" x2="${px}" y2="${padT + plotH}" stroke="#fdd663" stroke-dasharray="5 4" stroke-width="1.5" opacity="0.8"/>`;
+      svg += `<rect x="${px - 54}" y="4" width="108" height="18" rx="9" fill="rgba(253, 214, 99, 0.16)" stroke="rgba(253, 214, 99, 0.5)"/>`;
+      svg += `<text x="${px}" y="16" text-anchor="middle" fill="#fdd663" font-size="9.5" font-weight="700" font-family="JetBrains Mono, monospace">SENSITIVE: L${layers[peakIdx].layer}</text>`;
+    }
+
+    // All 4 prompt lines (Original + Variant 1 + Variant 2 + Variant 3)
+    const colors = ["#81c995", "#8ab4f8", "#c58af9", "#f28b82"];
+    promptLabels.forEach((lbl, pIdx) => {
+      const pts = layers.map((l, i) => {
+        const series = getPromptSeries(l);
+        const val = series[pIdx] ?? l.live_divergence;
+        return `${xAt(i)},${yAt(val)}`;
+      });
+      svg += `<polyline fill="none" stroke="${colors[pIdx % colors.length]}" stroke-width="2" opacity="0.85" points="${pts.join(" ")}"/>`;
+      layers.forEach((l, i) => {
+        const series = getPromptSeries(l);
+        const val = series[pIdx] ?? l.live_divergence;
+        svg += `<circle cx="${xAt(i)}" cy="${yAt(val)}" r="3.5" fill="${colors[pIdx % colors.length]}"/>`;
+      });
+    });
+
+    // Mean divergence dashed curve
+    const meanPts = layers.map((l, i) => `${xAt(i)},${yAt(l.live_divergence)}`);
+    svg += `<polyline fill="none" stroke="#fdd663" stroke-width="2.6" stroke-dasharray="6 3" points="${meanPts.join(" ")}"/>`;
+    layers.forEach((l, i) => {
+      const cx = xAt(i);
+      const cy = yAt(l.live_divergence);
+      svg += `<circle cx="${cx}" cy="${cy}" r="${l.is_live_sensitive_peak ? 6 : 4}" fill="#fdd663" stroke="#131314" stroke-width="1.5"/>`;
+      svg += `<text x="${cx}" y="${H - 14}" text-anchor="middle" fill="${l.is_selected_to_edit ? "#c58af9" : "#e3e3e3"}" font-size="11" font-weight="700" font-family="JetBrains Mono, monospace">L${l.layer}${l.is_selected_to_edit ? "*" : ""}</text>`;
+    });
+
+    // Legend
+    let lx = padL;
+    promptLabels.forEach((lbl, idx) => {
+      svg += `<line x1="${lx}" y1="${padT - 12}" x2="${lx + 14}" y2="${padT - 12}" stroke="${colors[idx % colors.length]}" stroke-width="2.2"/>`;
+      svg += `<text x="${lx + 18}" y="${padT - 8}" fill="#9aa0a6" font-size="10">${escapeHtml(lbl)}</text>`;
+      lx += 82;
+    });
+    svg += `<line x1="${lx}" y1="${padT - 12}" x2="${lx + 14}" y2="${padT - 12}" stroke="#fdd663" stroke-width="2.4" stroke-dasharray="5 3"/>`;
+    svg += `<text x="${lx + 18}" y="${padT - 8}" fill="#fdd663" font-size="10">Mean (* = Selected Edit Layer)</text>`;
+
+    svg += `</svg>`;
+    host.innerHTML = svg;
+  }
+
+  // --------------------------------------------------------------------------
+  // Step 2B: Run Both · Mitigation Framework
+  // --------------------------------------------------------------------------
+  async function executeBothMitigation() {
+    const prompts = getApprovedPrompts();
+    if (prompts.length < 2) {
+      alert("Please generate variants first.");
+      return;
+    }
+
+    const promptsKey = JSON.stringify(prompts);
+    const refAns = referenceAnswerInput.value.trim() || null;
+    const cond = mitigationCondition.value;
+
+    // Run Baseline first if not already executed on these exact prompts
+    if (!state.baselineResults || state.lastExecutedPromptsKey !== promptsKey) {
+      const ok = await executeBaseline();
+      if (!ok) return;
+    }
+
+    state.isExecuting = true;
+    setButtonsDisabled(true);
+    progressBarContainer.style.display = "flex";
+    progressFill.style.width = "65%";
+    progressText.textContent = "Applying Mitigation Framework (Layer Edit Selection + Phase 6 Verification)...";
+
     try {
-      const resp = await fetch("/api/metrics/compare", {
+      const baseCands = state.baselineResults.results.map((r) => r.answer);
+      const mitResp = await fetch("/api/inference/mitigation", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          session_id: state.sessionId,
+          prompts: prompts,
+          baseline_candidates: baseCands,
+          condition: cond,
+          reference_answer: refAns,
+          layer_analysis: state.layerAnalysis,
+        }),
+      });
+
+      if (!mitResp.ok) {
+        const err = await mitResp.json();
+        throw new Error(err.error || "Mitigation execution failed");
+      }
+
+      state.mitigationResults = await mitResp.json();
+      if (state.mitigationResults.layer_analysis) {
+        state.layerAnalysis = state.mitigationResults.layer_analysis;
+      }
+
+      const cmpResp = await fetch("/api/metrics/compare", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -369,29 +540,70 @@ document.addEventListener("DOMContentLoaded", () => {
           reference_answer: refAns,
         }),
       });
-      if (resp.ok) {
-        state.metrics = await resp.json();
+      if (cmpResp.ok) {
+        state.metrics = await cmpResp.json();
       }
-    } catch (e) {
-      console.warn("Metrics recalculation failed", e);
+
+      progressFill.style.width = "100%";
+      progressText.textContent = "Mitigation completed.";
+      renderMitigationSection();
+      if (state.visualizationsOpen) {
+        renderDetailedVisualizations();
+      }
+    } catch (err) {
+      alert(`Mitigation Error: ${err.message}`);
+    } finally {
+      state.isExecuting = false;
+      setButtonsDisabled(false);
+      setTimeout(() => {
+        progressBarContainer.style.display = "none";
+        progressFill.style.width = "0%";
+      }, 700);
     }
   }
 
-  function setExecutionButtonsDisabled(disabled) {
-    btnRunBoth.disabled = disabled;
-    btnRunBaseline.disabled = disabled;
-    btnRunMitigation.disabled = disabled;
-    btnGenerateParaphrases.disabled = disabled;
+  function renderMitigationSection() {
+    if (!state.mitigationResults || !state.metrics) return;
+    mitigationSection.style.display = "flex";
+
+    const m = state.metrics;
+    const la = state.layerAnalysis;
+
+    if (la) {
+      document.getElementById("mitigationLayerSummaryTag").textContent =
+        `Sensitive: L${la.sensitive_layer} · Edited: [${(la.selected_edit_layers || [16, 20, 24]).join(", ")}] · Steered: L${la.selected_steering_layer}`;
+    }
+
+    // Consistency Gain Strip
+    document.getElementById("metricBaseConsistency").textContent =
+      `${m.consistency.baseline_token_f1_pct}%`;
+    document.getElementById("metricMitConsistency").textContent =
+      `${m.consistency.mitigation_token_f1_pct}%`;
+    const gain = Number(m.consistency.change_pp || 0);
+    const gainEl = document.getElementById("metricConsistencyGain");
+    gainEl.textContent = `${gain >= 0 ? "+" : ""}${gain.toFixed(2)} pp`;
+    gainEl.className = gain >= 0 ? "gain-value success" : "gain-value";
+
+    const accEl = document.getElementById("metricAccuracySummary");
+    if (m.factual_accuracy && m.factual_accuracy.evaluated) {
+      accEl.textContent = `${m.factual_accuracy.baseline_accuracy_pct}% → ${m.factual_accuracy.mitigation_accuracy_pct}%`;
+      accEl.className = "gain-value success";
+    } else {
+      accEl.textContent = `${m.relations.contradiction_count} Conflicts Resolved`;
+      accEl.className = "gain-value accent";
+    }
+
+    // Side-by-Side Original Baseline vs Mitigated Responses
+    renderSideBySideComparison();
+
+    // Prompt Answer Divergence Line Graph (Baseline vs After Mitigation)
+    renderAnswerDivergenceLineGraph(m);
+
+    mitigationSection.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
-  // --------------------------------------------------------------------------
-  // Step 3: Render Comparison Dashboard
-  // --------------------------------------------------------------------------
-  function renderComparisonDashboard() {
-    emptyStateCard.style.display = "none";
-    comparisonCard.style.display = "block";
+  function renderSideBySideComparison() {
     comparisonList.innerHTML = "";
-
     const baseResults = state.baselineResults ? state.baselineResults.results : [];
     const mitResults = state.mitigationResults ? state.mitigationResults.results : [];
     const count = Math.max(baseResults.length, mitResults.length);
@@ -399,263 +611,596 @@ document.addEventListener("DOMContentLoaded", () => {
     for (let i = 0; i < count; i++) {
       const b = baseResults[i] || {};
       const m = mitResults[i] || {};
-      const promptText = b.prompt_text || m.prompt_text || `Variant ${i + 1}`;
+      const promptText = b.prompt_text || m.prompt_text || `Variant ${i}`;
+      const tagLabel = i === 0 ? "Original Question" : `Variant ${i}`;
 
-      const cardItem = document.createElement("div");
-      cardItem.className = "comparison-card-item";
-
-      // Header
-      const isOriginal = i === 0;
-      const tagLabel = isOriginal ? "Original Prompt" : `Paraphrase ${i}`;
-
-      // Correctness Pills
-      const bCorrectHtml = renderCorrectnessBadge(b.is_correct);
-      const mCorrectHtml = renderCorrectnessBadge(m.is_correct);
-
-      // Semantic relation badge
-      const semBadge = renderSemanticRelationBadge(m.semantic_relation);
-
-      // Overhead diff
-      const bLat = b.latency_ms || 0;
-      const mLat = m.latency_ms || 0;
-      const diff = mLat - bLat;
-      const diffSign = diff > 0 ? `+${diff.toFixed(1)}` : `${diff.toFixed(1)}`;
-      const diffClass = diff > 0 ? "overhead-diff positive" : "overhead-diff neutral";
-
-      // Verification Route Badge
+      const bCorr = renderCorrectnessBadge(b.is_correct);
+      const mCorr = renderCorrectnessBadge(m.is_correct);
+      const stateBadge = renderVerificationStateBadge(m.verification_state, m.is_corrected, m.is_abstained);
       const routeBadge = m.verification_route
         ? `<span class="badge badge-route">${escapeHtml(m.verification_route)}</span>`
         : "";
 
-      // State badge
-      const stateBadge = renderVerificationStateBadge(m.verification_state, m.is_corrected, m.is_abstained);
-
-      // Supporting Passages Accordion
-      let evidenceDrawerHtml = "";
+      let traceHtml = "";
       if (m.supporting_passages && m.supporting_passages.length > 0) {
-        const passagesHtml = m.supporting_passages
+        const items = m.supporting_passages
           .map(
             (p) => `
             <div class="passage-snippet">
-              <div class="passage-title">${escapeHtml(p.title || "Retrieved Passage")}</div>
+              <div><strong>${escapeHtml(p.title || "Evidence Passage")}</strong></div>
               <div>"${escapeHtml(p.passage_text || "")}"</div>
-              <div class="provenance-tag">Source: ${escapeHtml(p.provenance || "Local Evidence Index")}</div>
-            </div>
-          `
+            </div>`
           )
           .join("");
-
-        evidenceDrawerHtml = `
+        traceHtml = `
           <div class="evidence-drawer">
             <button type="button" class="drawer-toggle" onclick="this.nextElementSibling.classList.toggle('open')">
-              <span>View Retrieved Evidence Passages (${m.supporting_passages.length})</span>
-              <span>▼</span>
+              <span>Evidence Passages (${m.supporting_passages.length})</span><span>▼</span>
             </button>
-            <div class="drawer-content">${passagesHtml}</div>
-          </div>
-        `;
+            <div class="drawer-content">${items}</div>
+          </div>`;
       } else if (m.deterministic_result && m.deterministic_result.is_eligible) {
-        evidenceDrawerHtml = `
+        traceHtml = `
           <div class="evidence-drawer">
             <button type="button" class="drawer-toggle" onclick="this.nextElementSibling.classList.toggle('open')">
-              <span>Deterministic AST Evaluation Trace</span>
-              <span>▼</span>
+              <span>Deterministic AST Trace</span><span>▼</span>
             </button>
             <div class="drawer-content">
               <div class="passage-snippet">
-                <div class="passage-title">Formalized Expression: <code>${escapeHtml(m.deterministic_result.formalized_expression || "")}</code></div>
-                <div>Computed Value: <strong>${escapeHtml(m.deterministic_result.computed_value || "")}</strong></div>
-                <div class="provenance-tag">Reason: ${escapeHtml(m.deterministic_result.reason || "AST Safe Math Execution")}</div>
+                <div>Expression: <code>${escapeHtml(m.deterministic_result.formalized_expression || "")}</code></div>
+                <div>Computed: <strong>${escapeHtml(m.deterministic_result.computed_value || "")}</strong></div>
               </div>
             </div>
-          </div>
-        `;
+          </div>`;
       }
 
-      cardItem.innerHTML = `
-        <div class="comp-header">
-          <div class="comp-prompt">
-            <span class="badge ${isOriginal ? "badge-neutral" : "badge-neutral"}">${tagLabel}</span>
-            <span>${escapeHtml(promptText)}</span>
-          </div>
-          <div>${semBadge}</div>
+      const item = document.createElement("div");
+      item.className = "comp-item";
+      item.innerHTML = `
+        <div class="comp-head">
+          <div><span class="badge badge-neutral">${tagLabel}</span> ${escapeHtml(promptText)}</div>
+          <div>${routeBadge}</div>
         </div>
-
-        <div class="comp-columns">
-          <!-- Baseline Column -->
+        <div class="comp-cols">
           <div class="comp-col">
-            <div class="comp-col-header">
-              <span class="col-tag baseline">Baseline Model (Qwen2.5-7B)</span>
-              <div class="comp-badges">${bCorrectHtml}</div>
+            <div class="comp-col-head">
+              <span class="col-label-base">Original Baseline Response</span>
+              <span>${bCorr}</span>
             </div>
-            <div class="comp-answer">${escapeHtml(b.answer || "(No baseline output)")}</div>
-            <div class="comp-meta">
-              <span>Latency: <strong>${bLat ? bLat.toFixed(1) : "--"} ms</strong></span>
-              <span>Greedy Decoding</span>
+            <div class="answer-body">${escapeHtml(b.answer || "(No baseline output)")}</div>
+            <div class="answer-foot">
+              <span>Base Model</span>
+              <span>${Number(b.latency_ms || 0).toFixed(1)} ms</span>
             </div>
           </div>
-
-          <!-- Mitigated Column -->
           <div class="comp-col">
-            <div class="comp-col-header">
-              <span class="col-tag mitigated">Phase 6 Mitigation Framework</span>
-              <div class="comp-badges">
-                ${stateBadge}
-                ${mCorrectHtml}
-              </div>
+            <div class="comp-col-head">
+              <span class="col-label-mit">Mitigated Response</span>
+              <span>${stateBadge} ${mCorr}</span>
             </div>
-            <div class="comp-answer">${escapeHtml(m.answer || "(No mitigation output)")}</div>
-            <div class="comp-meta">
-              <div class="comp-badges">${routeBadge}</div>
-              <div>
-                Latency: <strong>${mLat ? mLat.toFixed(1) : "--"} ms</strong>
-                <span class="${diffClass}">(${diffSign} ms)</span>
-              </div>
+            <div class="answer-body">${escapeHtml(m.answer || "(No mitigation output)")}</div>
+            <div class="answer-foot">
+              <span>${escapeHtml(m.semantic_relation || "")}</span>
+              <span>+${Number(m.verification_overhead_ms || m.latency_ms || 0).toFixed(1)} ms overhead</span>
             </div>
           </div>
         </div>
-
-        ${evidenceDrawerHtml}
+        ${traceHtml}
       `;
-
-      comparisonList.appendChild(cardItem);
-    }
-
-    // Render Metric Cards
-    if (state.metrics) {
-      renderMetricsDashboard(state.metrics);
+      comparisonList.appendChild(item);
     }
   }
 
-  function renderMetricsDashboard(m) {
-    metricsCard.style.display = "block";
-
-    // 1. Consistency
-    document.getElementById("metricBaseConsistency").textContent = `${m.consistency.baseline_token_f1_pct}%`;
-    document.getElementById("metricMitConsistency").textContent = `${m.consistency.mitigation_token_f1_pct}%`;
-    const diffSign = m.consistency.change_pp >= 0 ? `+${m.consistency.change_pp}` : `${m.consistency.change_pp}`;
-    document.getElementById("metricConsistencyDiff").textContent = `Pairwise agreement (Δ: ${diffSign} pp)`;
-
-    // 2. Factual Correctness
-    if (m.factual_accuracy.evaluated) {
-      document.getElementById("metricBaseAcc").textContent = `${m.factual_accuracy.baseline_correct}/${m.factual_accuracy.denominator} (${m.factual_accuracy.baseline_accuracy_pct}%)`;
-      document.getElementById("metricMitAcc").textContent = `${m.factual_accuracy.mitigation_correct}/${m.factual_accuracy.denominator} (${m.factual_accuracy.mitigation_accuracy_pct}%)`;
-      document.getElementById("metricAccFootnote").textContent = `Reference: "${m.factual_accuracy.reference_answer}"`;
-    } else {
-      document.getElementById("metricBaseAcc").textContent = "N/A";
-      document.getElementById("metricMitAcc").textContent = "N/A";
-      document.getElementById("metricAccFootnote").textContent = "No reference answer supplied";
+  function renderAnswerDivergenceLineGraph(m) {
+    const host = document.getElementById("chartAnswerDivergenceLine");
+    const prof = m.answer_divergence_profile;
+    if (!prof || !prof.labels || !prof.labels.length) {
+      host.innerHTML = "";
+      return;
     }
 
-    // 3. Contradictions
-    document.getElementById("metricContradictions").textContent = m.relations.contradiction_count;
-    document.getElementById("metricContradictionsFootnote").textContent = `${m.relations.same_answer_count} identical, ${m.relations.paraphrase_count} paraphrased, ${m.relations.different_answer_count} differed`;
+    const labels = prof.labels;
+    const baseVals = prof.baseline_pct || [];
+    const mitVals = prof.mitigation_pct || [];
 
-    // 4. Latency
-    document.getElementById("metricBaseLatency").textContent = `${m.latency.median_baseline_ms} ms`;
-    document.getElementById("metricMitLatency").textContent = `${m.latency.median_mitigation_ms} ms`;
-    document.getElementById("metricOverheadFootnote").textContent = `Avg verification overhead: ${m.latency.mean_verification_overhead_ms} ms`;
+    const avgBase = baseVals.length ? baseVals.reduce((a, b) => a + b, 0) / baseVals.length : 0;
+    const avgMit = mitVals.length ? mitVals.reduce((a, b) => a + b, 0) / mitVals.length : 0;
+    const drop = Math.max(0, avgBase - avgMit);
+    document.getElementById("divergenceReductionTag").textContent =
+      `Avg Divergence: ${avgBase.toFixed(1)}% → ${avgMit.toFixed(1)}% (−${drop.toFixed(1)} pp)`;
 
-    // 5. Pathway Distribution Bar
-    const b_det = m.verification_breakdown.deterministic_ast;
-    const b_ev = m.verification_breakdown.evidence_retrieval;
-    const b_con = m.verification_breakdown.consensus_retained;
-    const b_abs = m.verification_breakdown.conservative_abstention;
-    const total = m.n_prompts || 1;
+    const W = 820;
+    const H = 230;
+    const padL = 52;
+    const padR = 28;
+    const padT = 30;
+    const padB = 38;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+    const maxY = Math.max(20, ...baseVals, ...mitVals) * 1.15;
+    const cappedMaxY = Math.min(100, Math.ceil(maxY / 10) * 10);
 
-    document.getElementById("segDeterministic").style.width = `${(b_det / total) * 100}%`;
-    document.getElementById("segEvidence").style.width = `${(b_ev / total) * 100}%`;
-    document.getElementById("segConsensus").style.width = `${(b_con / total) * 100}%`;
-    document.getElementById("segAbstention").style.width = `${(b_abs / total) * 100}%`;
+    const xAt = (idx) =>
+      labels.length === 1 ? padL + plotW / 2 : padL + (idx / (labels.length - 1)) * plotW;
+    const yAt = (val) => padT + plotH - (Math.min(cappedMaxY, val) / cappedMaxY) * plotH;
 
-    document.getElementById("pathwayLegend").innerHTML = `
-      <div class="legend-item"><span class="legend-dot seg-deterministic"></span> Deterministic AST: <strong>${b_det}</strong></div>
-      <div class="legend-item"><span class="legend-dot seg-evidence"></span> Evidence Grounded: <strong>${b_ev}</strong></div>
-      <div class="legend-item"><span class="legend-dot seg-consensus"></span> Consensus Retained: <strong>${b_con}</strong></div>
-      <div class="legend-item"><span class="legend-dot seg-abstention"></span> Abstentions: <strong>${b_abs}</strong></div>
+    let svg = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Prompt answer divergence baseline vs mitigation">`;
+
+    for (let g = 0; g <= 4; g++) {
+      const v = (cappedMaxY * g) / 4;
+      const y = yAt(v);
+      svg += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="rgba(255,255,255,0.07)" stroke-width="1"/>`;
+      svg += `<text x="${padL - 8}" y="${y + 3}" text-anchor="end" fill="#70757a" font-size="10" font-family="JetBrains Mono, monospace">${v.toFixed(0)}%</text>`;
+    }
+
+    const basePts = baseVals.map((v, i) => `${xAt(i)},${yAt(v)}`);
+    const mitPts = mitVals.map((v, i) => `${xAt(i)},${yAt(v)}`);
+
+    svg += `<polyline fill="none" stroke="#f28b82" stroke-width="2.5" points="${basePts.join(" ")}"/>`;
+    svg += `<polyline fill="none" stroke="#81c995" stroke-width="2.8" points="${mitPts.join(" ")}"/>`;
+
+    labels.forEach((lbl, i) => {
+      const x = xAt(i);
+      const yb = yAt(baseVals[i] || 0);
+      const ym = yAt(mitVals[i] || 0);
+
+      svg += `<circle cx="${x}" cy="${yb}" r="4.5" fill="#f28b82" stroke="#131314" stroke-width="1.5"/>`;
+      svg += `<text x="${x}" y="${yb - 8}" text-anchor="middle" fill="#f28b82" font-size="9.5" font-family="JetBrains Mono, monospace">${(baseVals[i] || 0).toFixed(1)}%</text>`;
+
+      svg += `<circle cx="${x}" cy="${ym}" r="4.5" fill="#81c995" stroke="#131314" stroke-width="1.5"/>`;
+      svg += `<text x="${x}" y="${ym + 14}" text-anchor="middle" fill="#81c995" font-size="9.5" font-family="JetBrains Mono, monospace">${(mitVals[i] || 0).toFixed(1)}%</text>`;
+
+      svg += `<text x="${x}" y="${H - 12}" text-anchor="middle" fill="#e3e3e3" font-size="11" font-weight="600">${escapeHtml(lbl)}</text>`;
+    });
+
+    // Legend
+    svg += `<line x1="${padL}" y1="12" x2="${padL + 18}" y2="12" stroke="#f28b82" stroke-width="2.5"/>`;
+    svg += `<text x="${padL + 24}" y="16" fill="#f28b82" font-size="10.5">Original Baseline Model Divergence</text>`;
+    svg += `<line x1="${padL + 240}" y1="12" x2="${padL + 258}" y2="12" stroke="#81c995" stroke-width="2.8"/>`;
+    svg += `<text x="${padL + 264}" y="16" fill="#81c995" font-size="10.5">After Mitigation Logic Divergence</text>`;
+
+    svg += `</svg>`;
+    host.innerHTML = svg;
+  }
+
+  // --------------------------------------------------------------------------
+  // Separate Visualizations Drawer (All Detailed Charts & Heatmaps)
+  // --------------------------------------------------------------------------
+  function renderDetailedVisualizations() {
+    if (state.layerAnalysis) {
+      const la = state.layerAnalysis;
+      const modeBadge = document.getElementById("layerAnalysisModeBadge");
+      modeBadge.textContent =
+        la.analysis_mode === "live_gpu_activations"
+          ? `Live GPU Activations (${la.extraction_latency_ms} ms)`
+          : "Audited Causal Profile (Mock)";
+
+      document.getElementById("kpiLiveSensitiveLayer").textContent = `Layer ${la.sensitive_layer}`;
+      document.getElementById("kpiLiveSensitiveSub").textContent =
+        `Peak cosine divergence: ${Number(la.sensitive_layer_divergence || 0).toFixed(4)}`;
+
+      document.getElementById("kpiCausalPeakLayer").textContent = `Layer ${la.audited_sensitive_layer}`;
+      document.getElementById("kpiCausalPeakSub").textContent =
+        `Causal specificity: ${Number(la.audited_causal_specificity || 0).toFixed(3)}`;
+
+      const editCfg = la.edit_config || {};
+      document.getElementById("kpiSelectedEditLayers").textContent =
+        `[${(la.selected_edit_layers || [16, 20, 24]).join(", ")}]`;
+      document.getElementById("kpiSelectedEditSub").textContent =
+        `CREME LoRA r=${editCfg.rank || 16}, α=${editCfg.lora_alpha || 32}`;
+
+      document.getElementById("kpiSelectedSteerLayer").textContent =
+        `Layer ${la.selected_steering_layer}`;
+      document.getElementById("kpiSelectedSteerSub").textContent =
+        `Subspace rank ${editCfg.steering_rank || 2}, α=${editCfg.steering_strength || 0.5}`;
+
+      renderLayerSensitivityChart(la);
+      renderVariantLayerHeatmap(la);
+      renderLayerAttributionTable(la);
+    }
+
+    if (state.metrics) {
+      const m = state.metrics;
+      renderPerformanceComparisonChart(m);
+      renderLatencyProfileChart(
+        state.baselineResults ? state.baselineResults.results : [],
+        state.mitigationResults ? state.mitigationResults.results : []
+      );
+      renderPairwiseHeatmaps(m);
+
+      const b_det = m.verification_breakdown.deterministic_ast;
+      const b_ev = m.verification_breakdown.evidence_retrieval;
+      const b_con = m.verification_breakdown.consensus_retained;
+      const b_abs = m.verification_breakdown.conservative_abstention;
+      const total = m.n_prompts || 1;
+
+      document.getElementById("segDeterministic").style.width = `${(b_det / total) * 100}%`;
+      document.getElementById("segEvidence").style.width = `${(b_ev / total) * 100}%`;
+      document.getElementById("segConsensus").style.width = `${(b_con / total) * 100}%`;
+      document.getElementById("segAbstention").style.width = `${(b_abs / total) * 100}%`;
+
+      document.getElementById("pathwayLegend").innerHTML = `
+        <div class="legend-item"><span class="legend-dot seg-deterministic"></span> Deterministic AST: <strong>${b_det}</strong></div>
+        <div class="legend-item"><span class="legend-dot seg-evidence"></span> Evidence Grounded: <strong>${b_ev}</strong></div>
+        <div class="legend-item"><span class="legend-dot seg-consensus"></span> Consensus Retained: <strong>${b_con}</strong></div>
+        <div class="legend-item"><span class="legend-dot seg-abstention"></span> Abstentions: <strong>${b_abs}</strong></div>
+      `;
+    }
+  }
+
+  function renderLayerAttributionTable(la) {
+    const tbody = document.getElementById("layerAttributionBody");
+    tbody.innerHTML = "";
+    (la.layers || []).forEach((row) => {
+      const tr = document.createElement("tr");
+      if (row.is_selected_to_edit) tr.classList.add("row-selected-edit");
+      if (row.is_live_sensitive_peak) tr.classList.add("row-sensitive-peak");
+
+      let roleBadge = `<span class="role-pill monitored">Monitored</span>`;
+      if (row.role === "edit_and_steer") {
+        roleBadge = `<span class="role-pill edit-steer">✓ Edit (LoRA) + Steer</span>`;
+      } else if (row.role === "edit_lora") {
+        roleBadge = `<span class="role-pill edit-lora">✓ Selected to Edit (LoRA)</span>`;
+      }
+
+      const peakTags = [
+        row.is_live_sensitive_peak ? `<span class="peak-tag">LIVE PEAK</span>` : "",
+        row.is_causal_sensitive_peak ? `<span class="peak-tag">CAUSAL PEAK</span>` : "",
+      ].join("");
+
+      tr.innerHTML = `
+        <td style="font-family:var(--font-mono);font-weight:600;">Layer ${row.layer}${peakTags}</td>
+        <td style="font-family:var(--font-mono);">${Number(row.live_divergence).toFixed(5)}</td>
+        <td style="font-family:var(--font-mono);">${Number(row.causal_specificity).toFixed(4)}</td>
+        <td style="font-family:var(--font-mono);">${Number(row.mean_causal_restoration).toFixed(4)}</td>
+        <td style="font-family:var(--font-mono);">${Number(row.separation_ratio).toFixed(2)}×</td>
+        <td>${roleBadge}</td>
+      `;
+      tbody.appendChild(tr);
+    });
+  }
+
+  function renderLayerSensitivityChart(la) {
+    const host = document.getElementById("chartLayerSensitivity");
+    const layers = la.layers || [];
+    if (!layers.length) return;
+
+    const W = 480;
+    const H = 220;
+    const padL = 40;
+    const padR = 16;
+    const padT = 26;
+    const padB = 38;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+    const maxLive = Math.max(...layers.map((d) => d.live_divergence), 0.001);
+    const maxCausal = Math.max(...layers.map((d) => d.causal_specificity), 0.001);
+    const colW = plotW / layers.length;
+    const barW = Math.min(20, colW * 0.28);
+
+    let svg = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">`;
+    for (let g = 0; g <= 4; g++) {
+      const y = padT + (plotH * g) / 4;
+      svg += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="rgba(255,255,255,0.07)"/>`;
+    }
+
+    layers.forEach((d, idx) => {
+      const cx = padL + idx * colW + colW / 2;
+      const liveH = Math.max(4, (d.live_divergence / maxLive) * (plotH - 16));
+      const causalH = Math.max(4, (d.causal_specificity / maxCausal) * (plotH - 16));
+
+      if (d.is_selected_to_edit) {
+        svg += `<rect x="${cx - colW * 0.44}" y="${padT - 4}" width="${colW * 0.88}" height="${plotH + 10}" rx="5" fill="rgba(197,138,249,0.08)" stroke="rgba(197,138,249,0.55)" stroke-dasharray="4 3"/>`;
+        svg += `<text x="${cx}" y="${padT + 9}" text-anchor="middle" fill="#c58af9" font-size="8" font-weight="700">${d.is_selected_to_steer ? "EDIT+STEER" : "EDIT"}</text>`;
+      }
+
+      const liveColor = d.is_live_sensitive_peak ? "#fdd663" : "#8ab4f8";
+      const liveX = cx - barW - 2;
+      const liveY = padT + plotH - liveH;
+      svg += `<rect x="${liveX}" y="${liveY}" width="${barW}" height="${liveH}" rx="3" fill="${liveColor}"/>`;
+
+      const causalX = cx + 2;
+      const causalY = padT + plotH - causalH;
+      svg += `<rect x="${causalX}" y="${causalY}" width="${barW}" height="${causalH}" rx="3" fill="#c58af9" opacity="0.85"/>`;
+
+      svg += `<text x="${cx}" y="${H - 14}" text-anchor="middle" fill="${d.is_live_sensitive_peak ? "#fdd663" : "#e3e3e3"}" font-size="10.5" font-weight="700" font-family="JetBrains Mono, monospace">L${d.layer}</text>`;
+    });
+
+    svg += `<rect x="${padL}" y="5" width="8" height="8" rx="2" fill="#8ab4f8"/>`;
+    svg += `<text x="${padL + 12}" y="12" fill="#9aa0a6" font-size="9">Live Divergence</text>`;
+    svg += `<rect x="${padL + 115}" y="5" width="8" height="8" rx="2" fill="#c58af9"/>`;
+    svg += `<text x="${padL + 127}" y="12" fill="#9aa0a6" font-size="9">Causal Specificity</text>`;
+    svg += `</svg>`;
+    host.innerHTML = svg;
+  }
+
+  function renderVariantLayerHeatmap(la) {
+    const host = document.getElementById("chartVariantLayerHeatmap");
+    const layers = la.layers || [];
+    const variantLabels = la.variant_labels || [];
+    if (!layers.length || !variantLabels.length) return;
+
+    const maxVal = Math.max(...layers.flatMap((l) => l.per_variant_divergence || []), 0.01);
+    const W = 480;
+    const rowH = 38;
+    const padL = 74;
+    const padT = 28;
+    const padR = 12;
+    const padB = 18;
+    const H = padT + variantLabels.length * rowH + padB;
+    const cellW = (W - padL - padR) / layers.length;
+
+    let svg = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">`;
+    layers.forEach((l, cIdx) => {
+      const cx = padL + cIdx * cellW + cellW / 2;
+      svg += `<text x="${cx}" y="16" text-anchor="middle" fill="${l.is_selected_to_edit ? "#c58af9" : "#9aa0a6"}" font-size="10" font-weight="700" font-family="JetBrains Mono, monospace">L${l.layer}${l.is_selected_to_edit ? "*" : ""}</text>`;
+    });
+
+    variantLabels.forEach((vLabel, rIdx) => {
+      const ry = padT + rIdx * rowH;
+      svg += `<text x="${padL - 8}" y="${ry + rowH / 2 + 4}" text-anchor="end" fill="#e3e3e3" font-size="10">${escapeHtml(vLabel)}</text>`;
+      layers.forEach((l, cIdx) => {
+        const val = (l.per_variant_divergence || [])[rIdx] ?? 0;
+        const norm = Math.min(1, val / maxVal);
+        const cx = padL + cIdx * cellW + 3;
+        const cy = ry + 3;
+        const cw = cellW - 6;
+        const ch = rowH - 6;
+        const r = Math.round(45 + norm * 200);
+        const g = Math.round(125 + (1 - Math.abs(norm - 0.5) * 2) * 60 - norm * 40);
+        const b = Math.round(215 - norm * 155);
+        svg += `<rect x="${cx}" y="${cy}" width="${cw}" height="${ch}" rx="4" fill="rgba(${r},${g},${b},${0.28 + norm * 0.62})" stroke="${l.is_selected_to_edit ? "rgba(197,138,249,0.5)" : "rgba(255,255,255,0.08)"}"/>`;
+        svg += `<text x="${cx + cw / 2}" y="${cy + ch / 2 + 4}" text-anchor="middle" fill="#e3e3e3" font-size="9.5" font-family="JetBrains Mono, monospace">${val.toFixed(3)}</text>`;
+      });
+    });
+
+    svg += `</svg>`;
+    host.innerHTML = svg;
+  }
+
+  function renderPerformanceComparisonChart(m) {
+    const host = document.getElementById("chartPerformanceComparison");
+    const items = [
+      {
+        label: "Token F1 Consistency",
+        base: Number(m.consistency.baseline_token_f1_pct || 0),
+        mit: Number(m.consistency.mitigation_token_f1_pct || 0),
+      },
+    ];
+    if (m.factual_accuracy && m.factual_accuracy.evaluated) {
+      items.push({
+        label: "Factual Accuracy",
+        base: Number(m.factual_accuracy.baseline_accuracy_pct || 0),
+        mit: Number(m.factual_accuracy.mitigation_accuracy_pct || 0),
+      });
+    } else {
+      const total = m.n_prompts || 1;
+      const stable = ((m.relations.same_answer_count + m.relations.paraphrase_count) / total) * 100;
+      items.push({
+        label: "Cohort Agreement",
+        base: Number(m.consistency.baseline_token_f1_pct || 0),
+        mit: Number(stable.toFixed(1)),
+      });
+    }
+
+    const W = 440;
+    const H = 190;
+    const padL = 40;
+    const padR = 16;
+    const padT = 24;
+    const padB = 34;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+    const colW = plotW / items.length;
+    const barW = 34;
+
+    let svg = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">`;
+    [0, 25, 50, 75, 100].forEach((t) => {
+      const y = padT + plotH - (t / 100) * plotH;
+      svg += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="rgba(255,255,255,0.07)"/>`;
+      svg += `<text x="${padL - 6}" y="${y + 3}" text-anchor="end" fill="#70757a" font-size="9">${t}%</text>`;
+    });
+
+    items.forEach((it, idx) => {
+      const cx = padL + idx * colW + colW / 2;
+      const bH = Math.max(2, (it.base / 100) * plotH);
+      const mH = Math.max(2, (it.mit / 100) * plotH);
+
+      svg += `<rect x="${cx - barW - 4}" y="${padT + plotH - bH}" width="${barW}" height="${bH}" rx="4" fill="#70757a"/>`;
+      svg += `<text x="${cx - barW / 2 - 4}" y="${padT + plotH - bH - 5}" text-anchor="middle" fill="#9aa0a6" font-size="9.5">${it.base.toFixed(1)}%</text>`;
+
+      svg += `<rect x="${cx + 4}" y="${padT + plotH - mH}" width="${barW}" height="${mH}" rx="4" fill="#81c995"/>`;
+      svg += `<text x="${cx + barW / 2 + 4}" y="${padT + plotH - mH - 5}" text-anchor="middle" fill="#81c995" font-size="9.5" font-weight="700">${it.mit.toFixed(1)}%</text>`;
+
+      svg += `<text x="${cx}" y="${H - 10}" text-anchor="middle" fill="#e3e3e3" font-size="10.5">${escapeHtml(it.label)}</text>`;
+    });
+    svg += `</svg>`;
+    host.innerHTML = svg;
+  }
+
+  function renderLatencyProfileChart(baseResults, mitResults) {
+    const host = document.getElementById("chartLatencyProfile");
+    const count = Math.max(baseResults.length, mitResults.length);
+    if (!count) return;
+
+    const items = [];
+    for (let i = 0; i < count; i++) {
+      items.push({
+        label: i === 0 ? "Orig" : `Var ${i}`,
+        base: Number((baseResults[i] && baseResults[i].latency_ms) || 0),
+        mit: Number((mitResults[i] && mitResults[i].latency_ms) || 0),
+      });
+    }
+
+    const maxLat = Math.max(...items.flatMap((d) => [d.base, d.mit]), 10);
+    const W = 440;
+    const H = 190;
+    const padL = 44;
+    const padR = 14;
+    const padT = 24;
+    const padB = 34;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+    const colW = plotW / items.length;
+    const barW = Math.min(20, colW * 0.28);
+
+    let svg = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">`;
+    for (let g = 0; g <= 4; g++) {
+      const y = padT + plotH - (g / 4) * plotH;
+      svg += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="rgba(255,255,255,0.07)"/>`;
+      svg += `<text x="${padL - 6}" y="${y + 3}" text-anchor="end" fill="#70757a" font-size="9">${Math.round((maxLat * g) / 4)}</text>`;
+    }
+
+    items.forEach((it, idx) => {
+      const cx = padL + idx * colW + colW / 2;
+      const bH = Math.max(3, (it.base / maxLat) * plotH);
+      const mH = Math.max(3, (it.mit / maxLat) * plotH);
+
+      svg += `<rect x="${cx - barW - 2}" y="${padT + plotH - bH}" width="${barW}" height="${bH}" rx="3" fill="#8ab4f8" opacity="0.82"/>`;
+      svg += `<rect x="${cx + 2}" y="${padT + plotH - mH}" width="${barW}" height="${mH}" rx="3" fill="#c58af9"/>`;
+      svg += `<text x="${cx}" y="${H - 10}" text-anchor="middle" fill="#e3e3e3" font-size="10">${it.label}</text>`;
+    });
+
+    svg += `<rect x="${padL}" y="5" width="8" height="8" rx="2" fill="#8ab4f8"/>`;
+    svg += `<text x="${padL + 12}" y="12" fill="#9aa0a6" font-size="9">Baseline Gen (ms)</text>`;
+    svg += `<rect x="${padL + 115}" y="5" width="8" height="8" rx="2" fill="#c58af9"/>`;
+    svg += `<text x="${padL + 127}" y="12" fill="#9aa0a6" font-size="9">Mitigation Overhead (ms)</text>`;
+    svg += `</svg>`;
+    host.innerHTML = svg;
+  }
+
+  function renderPairwiseHeatmaps(m) {
+    const host = document.getElementById("chartPairwiseHeatmaps");
+    const pm = m.pairwise_matrices;
+    if (!pm || !pm.baseline || !pm.mitigation) return;
+
+    host.innerHTML = `
+      <div class="heatmap-box">
+        <div class="heatmap-box-title">
+          <span>Baseline Model</span>
+          <span>Mean F1: ${m.consistency.baseline_token_f1_pct}%</span>
+        </div>
+        ${buildMatrixSvg(pm.baseline, "baseline")}
+      </div>
+      <div class="heatmap-box">
+        <div class="heatmap-box-title">
+          <span>Mitigation Framework</span>
+          <span>Mean F1: ${m.consistency.mitigation_token_f1_pct}%</span>
+        </div>
+        ${buildMatrixSvg(pm.mitigation, "mitigation")}
+      </div>
     `;
+  }
 
-    metricsCard.scrollIntoView({ behavior: "smooth", block: "start" });
+  function buildMatrixSvg(matrix, kind) {
+    const n = matrix.length;
+    const labels = Array.from({ length: n }, (_, i) => (i === 0 ? "Orig" : `V${i}`));
+    const cell = 40;
+    const padL = 38;
+    const padT = 24;
+    const W = padL + n * cell + 10;
+    const H = padT + n * cell + 8;
+
+    let svg = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">`;
+    labels.forEach((lbl, idx) => {
+      svg += `<text x="${padL + idx * cell + cell / 2}" y="15" text-anchor="middle" fill="#9aa0a6" font-size="9.5">${lbl}</text>`;
+      svg += `<text x="${padL - 7}" y="${padT + idx * cell + cell / 2 + 4}" text-anchor="end" fill="#9aa0a6" font-size="9.5">${lbl}</text>`;
+    });
+
+    for (let r = 0; r < n; r++) {
+      for (let c = 0; c < n; c++) {
+        const val = Number(matrix[r][c] || 0);
+        const x = padL + c * cell + 2;
+        const y = padT + r * cell + 2;
+        const sz = cell - 4;
+        const fill =
+          kind === "mitigation"
+            ? `rgba(129, 201, 149, ${0.15 + val * 0.7})`
+            : `rgba(138, 180, 248, ${0.15 + val * 0.65})`;
+        svg += `<rect x="${x}" y="${y}" width="${sz}" height="${sz}" rx="4" fill="${fill}" stroke="rgba(255,255,255,0.08)"/>`;
+        svg += `<text x="${x + sz / 2}" y="${y + sz / 2 + 4}" text-anchor="middle" fill="#e3e3e3" font-size="9.5" font-family="JetBrains Mono, monospace">${(val * 100).toFixed(0)}%</text>`;
+      }
+    }
+    svg += `</svg>`;
+    return svg;
+  }
+
+  // --------------------------------------------------------------------------
+  // Helpers, Export & Reset
+  // --------------------------------------------------------------------------
+  function setButtonsDisabled(disabled) {
+    btnGenerateParaphrases.disabled = disabled;
+    btnRunBaseline.disabled = disabled;
+    btnRunBoth.disabled = disabled;
+    if (btnRunMitigationAfterBaseline) {
+      btnRunMitigationAfterBaseline.disabled = disabled;
+    }
   }
 
   function renderCorrectnessBadge(isCorr) {
     if (isCorr === true) return '<span class="badge badge-success">✓ Correct</span>';
     if (isCorr === false) return '<span class="badge badge-danger">✗ Incorrect</span>';
-    return '<span class="badge badge-neutral">Not Evaluated</span>';
+    return '<span class="badge badge-neutral">Unscored</span>';
   }
 
-  function renderVerificationStateBadge(state, isCorrected, isAbstained) {
+  function renderVerificationStateBadge(vState, isCorrected, isAbstained) {
     if (isAbstained) return '<span class="badge badge-warning">⚠ Abstained</span>';
     if (isCorrected) return '<span class="badge badge-success">✓ Corrected</span>';
-    if (state === "SUPPORTED") return '<span class="badge badge-success">✓ Supported</span>';
-    if (state === "CONTRADICTED") return '<span class="badge badge-danger">Contradicted</span>';
-    if (state === "AMBIGUOUS_QUESTION") return '<span class="badge badge-warning">Ambiguous</span>';
+    if (vState === "SUPPORTED") return '<span class="badge badge-success">✓ Supported</span>';
+    if (vState === "CONTRADICTED") return '<span class="badge badge-danger">Contradicted</span>';
+    if (vState === "AMBIGUOUS_QUESTION") return '<span class="badge badge-warning">Ambiguous</span>';
     return '<span class="badge badge-neutral">Consensus</span>';
   }
 
-  function renderSemanticRelationBadge(rel) {
-    if (rel === "identical") return '<span class="badge badge-success">Identical Answers</span>';
-    if (rel === "paraphrase") return '<span class="badge badge-route">Equivalent Paraphrase</span>';
-    if (rel === "contradiction") return '<span class="badge badge-danger">Contradiction Detected</span>';
-    if (rel === "different") return '<span class="badge badge-warning">Answers Differ</span>';
-    return "";
-  }
-
-  // --------------------------------------------------------------------------
-  // Step 4: Export Session
-  // --------------------------------------------------------------------------
   async function exportSession(format) {
-    if (!state.baselineResults && !state.mitigationResults) {
-      alert("No active session data to export. Please run inference first.");
-      return;
-    }
-
+    if (!state.baselineResults && !state.mitigationResults) return;
     const sessionPayload = {
       session_id: state.sessionId,
       prompts: getApprovedPrompts(),
       reference_answer: referenceAnswerInput.value.trim() || null,
+      layer_analysis: state.layerAnalysis,
       baseline: state.baselineResults,
       mitigation: state.mitigationResults,
       metrics: state.metrics,
     };
-
     try {
       const resp = await fetch("/api/export/session", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ session_data: sessionPayload, format: format }),
+        body: JSON.stringify({ session_data: sessionPayload, format }),
       });
-
-      if (!resp.ok) throw new Error("Failed to export session");
+      if (!resp.ok) throw new Error("Export failed");
       const data = await resp.json();
-
-      // Trigger browser download via download endpoint
       window.location.href = `/api/export/download?filename=${encodeURIComponent(data.filename)}`;
     } catch (err) {
       alert(`Export error: ${err.message}`);
     }
   }
 
-  // --------------------------------------------------------------------------
-  // Reset Session
-  // --------------------------------------------------------------------------
   function resetSession() {
     state.sessionId = `session_${Date.now()}`;
+    state.originalPrompt = "";
     state.currentParaphrases = [];
+    state.lastExecutedPromptsKey = null;
     state.baselineResults = null;
     state.mitigationResults = null;
+    state.layerAnalysis = null;
     state.metrics = null;
+    state.visualizationsOpen = false;
 
-    paraphraseCard.style.display = "none";
-    metricsCard.style.display = "none";
-    comparisonCard.style.display = "none";
-    emptyStateCard.style.display = "flex";
     promptInput.value = "";
     referenceAnswerInput.value = "";
-    document.querySelectorAll(".chip").forEach((c) => c.classList.remove("active"));
+    chatThread.style.display = "none";
+    variantsSection.style.display = "none";
+    baselineSection.style.display = "none";
+    mitigationSection.style.display = "none";
+    visualizationsSection.style.display = "none";
+    btnToggleVizLabel.textContent = "Show Visualizations";
+    btnResetSession.style.display = "none";
+    heroGreeting.style.display = "block";
+    document.querySelectorAll(".preset-pill").forEach((c) => c.classList.remove("active"));
   }
 
-  // Helper
   function escapeHtml(str) {
     if (!str) return "";
     return String(str)

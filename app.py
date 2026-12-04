@@ -30,6 +30,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from src.service.export_service import ExportService
 from src.service.inference_service import InferenceService
+from src.service.layer_sensitivity_service import LayerSensitivityService
 from src.service.model_service import ModelManager
 from src.service.paraphrase_service import ParaphraseService
 
@@ -129,6 +130,8 @@ class MitigationAppHandler(SimpleHTTPRequestHandler):
                 self._handle_inference_mitigation(payload)
             elif path == "/api/inference/run_both":
                 self._handle_inference_run_both(payload)
+            elif path == "/api/mitigation/layer_analysis":
+                self._handle_layer_analysis(payload)
             elif path == "/api/metrics/compare":
                 self._handle_metrics_compare(payload)
             elif path == "/api/export/session":
@@ -156,13 +159,27 @@ class MitigationAppHandler(SimpleHTTPRequestHandler):
 
     def _handle_paraphrase_generate(self, payload: Dict[str, Any]):
         prompt = payload.get("prompt", "")
-        count = payload.get("count", 5)
+        count = payload.get("count", 4)
+        use_qwen = bool(payload.get("use_qwen", True))
         if not prompt or not isinstance(prompt, str) or not prompt.strip():
             self._send_json_error("Prompt text is required.", HTTPStatus.BAD_REQUEST)
             return
 
-        res = ParaphraseService.generate_paraphrases(prompt=prompt, target_count=count)
+        res = ParaphraseService.generate_paraphrases(
+            prompt=prompt,
+            target_count=count,
+            use_qwen=use_qwen,
+        )
         log_user_test_activity("paraphrase_generate", payload, res)
+        self._send_json_response(res)
+
+    def _handle_layer_analysis(self, payload: Dict[str, Any]):
+        prompts = payload.get("prompts", [])
+        if not prompts or not isinstance(prompts, list):
+            self._send_json_error("A non-empty list of prompts is required.", HTTPStatus.BAD_REQUEST)
+            return
+
+        res = LayerSensitivityService.analyze_cohort(prompts=prompts)
         self._send_json_response(res)
 
     def _handle_inference_baseline(self, payload: Dict[str, Any]):
@@ -185,6 +202,7 @@ class MitigationAppHandler(SimpleHTTPRequestHandler):
         session_id = payload.get("session_id") or f"sess_{int(time.time())}"
         condition = payload.get("condition", "E4_combined")
         ref_ans = payload.get("reference_answer")
+        layer_analysis = payload.get("layer_analysis")
 
         if not prompts or not isinstance(prompts, list):
             self._send_json_error("A non-empty list of prompts is required.", HTTPStatus.BAD_REQUEST)
@@ -197,6 +215,7 @@ class MitigationAppHandler(SimpleHTTPRequestHandler):
             baseline_candidates=candidates,
             condition=condition,
             reference_answer=ref_ans,
+            layer_analysis=layer_analysis,
         )
         log_user_test_activity("inference_mitigation", payload, res)
         self._send_json_response(res)
@@ -288,6 +307,9 @@ class MitigationAppHandler(SimpleHTTPRequestHandler):
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", f"{content_type}; charset=utf-8")
         self.send_header("Content-Length", str(len(content)))
+        if not as_attachment:
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+            self.send_header("Pragma", "no-cache")
         if as_attachment:
             disp_name = filename or file_path.name
             self.send_header("Content-Disposition", f'attachment; filename="{disp_name}"')
