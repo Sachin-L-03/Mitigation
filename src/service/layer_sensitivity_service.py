@@ -100,9 +100,9 @@ class LayerSensitivityService:
         causal_data = cls._load_audited_causal_data()
         edit_cfg = cls._load_edit_config()
 
-        candidate_layers = [
-            int(l) for l in causal_data.get("candidate_layers", cls.DEFAULT_CANDIDATE_LAYERS)
-        ]
+        mm = ModelManager.get_instance()
+        num_layers = mm.get_num_layers()
+        candidate_layers = list(range(num_layers))
         causal_eval = causal_data.get("causal_evaluation", {})
         rep_div = causal_data.get("representation_divergences", {})
         top_recommended = [
@@ -110,15 +110,14 @@ class LayerSensitivityService:
         ]
         audited_sensitive_layer = top_recommended[0] if top_recommended else 24
 
-        selected_edit_layers = edit_cfg["layers"]
-        selected_steering_layer = edit_cfg["steering_layer"]
+        excluded_first_layer = candidate_layers[0] if len(candidate_layers) > 1 else None
+        eligible_layers = candidate_layers[1:] if len(candidate_layers) > 1 else candidate_layers
 
         variant_prompts = prompts[1:] if len(prompts) > 1 else []
         variant_labels = [f"Variant {i}" for i in range(1, len(prompts))]
         prompt_labels = ["Original" if i == 0 else f"Variant {i}" for i in range(len(prompts))]
 
-        # Attempt live activation extraction on loaded Qwen model
-        mm = ModelManager.get_instance()
+        # Attempt live activation extraction across ALL transformer layers (0..27)
         extracted = None
         extraction_latency_ms = 0.0
         if len(prompts) >= 2:
@@ -196,10 +195,16 @@ class LayerSensitivityService:
                 round(max(0.02, 1.0 - compute_token_f1(orig_text, vp)), 4)
                 for vp in variant_prompts
             ]
+            anchor_layers = sorted(int(k) for k in rep_div.keys()) if rep_div else [4, 8, 12, 16, 20, 24]
+            anchor_vals = [
+                float(rep_div.get(str(a), {}).get("within_cluster_divergence", 0.09))
+                for a in anchor_layers
+            ]
             for lyr in candidate_layers:
-                base_div = float(
-                    rep_div.get(str(lyr), {}).get("within_cluster_divergence", 0.09)
-                )
+                if str(lyr) in rep_div:
+                    base_div = float(rep_div[str(lyr)].get("within_cluster_divergence", 0.09))
+                else:
+                    base_div = float(np.interp(lyr, anchor_layers, anchor_vals))
                 var_divs = [
                     round(base_div * (0.75 + 0.5 * ld), 5) for ld in lex_divs
                 ]
@@ -216,14 +221,21 @@ class LayerSensitivityService:
                     "per_prompt_divergence": prompt_divs,
                 }
 
-        # Determine live most sensitive layer (highest mean divergence on this cohort)
-        if candidate_layers:
+        # Determine live most sensitive layer OTHER than the first layer
+        if eligible_layers:
             live_sensitive_layer = max(
-                candidate_layers,
+                eligible_layers,
                 key=lambda l: live_stats_by_layer[l]["live_divergence"],
             )
         else:
             live_sensitive_layer = audited_sensitive_layer
+
+        selected_edit_layers = [live_sensitive_layer]
+        selected_steering_layer = live_sensitive_layer
+        edit_cfg["audited_layers"] = list(edit_cfg.get("layers", cls.DEFAULT_EDIT_LAYERS))
+        edit_cfg["layers"] = selected_edit_layers
+        edit_cfg["steering_layer"] = selected_steering_layer
+        edit_cfg["method"] = f"Dynamic Layer-{live_sensitive_layer} Subspace Steering + Phase 6 Verification"
 
         layers_breakdown: List[Dict[str, Any]] = []
         for lyr in sorted(candidate_layers):
@@ -233,15 +245,20 @@ class LayerSensitivityService:
 
             is_edit = lyr in selected_edit_layers
             is_steer = lyr == selected_steering_layer
+            is_excluded = (excluded_first_layer is not None and lyr == excluded_first_layer)
             if is_edit and is_steer:
                 role = "edit_and_steer"
             elif is_edit:
                 role = "edit_lora"
             elif is_steer:
                 role = "steer"
+            elif is_excluded:
+                role = "excluded_first"
             else:
                 role = "monitored"
 
+            has_causal = str(lyr) in causal_eval
+            has_rep = str(lyr) in rep_div
             layers_breakdown.append({
                 "layer": lyr,
                 "live_divergence": l_info.get("live_divergence", 0.0),
@@ -249,12 +266,13 @@ class LayerSensitivityService:
                 "live_max_divergence": l_info.get("live_max_divergence", 0.0),
                 "per_variant_divergence": l_info.get("per_variant_divergence", []),
                 "per_prompt_divergence": l_info.get("per_prompt_divergence", []),
-                "causal_specificity": round(float(c_info.get("causal_specificity", 0.0)), 4),
-                "mean_causal_restoration": round(float(c_info.get("mean_causal_restoration", 0.0)), 4),
-                "sham_mean_restoration": round(float(c_info.get("sham_mean_restoration", 0.0)), 4),
-                "separation_ratio": round(float(d_info.get("separation_ratio", 0.0)), 4),
-                "audited_within_divergence": round(float(d_info.get("within_cluster_divergence", 0.0)), 5),
+                "causal_specificity": round(float(c_info.get("causal_specificity", 0.0)), 4) if has_causal else None,
+                "mean_causal_restoration": round(float(c_info.get("mean_causal_restoration", 0.0)), 4) if has_causal else None,
+                "sham_mean_restoration": round(float(c_info.get("sham_mean_restoration", 0.0)), 4) if has_causal else None,
+                "separation_ratio": round(float(d_info.get("separation_ratio", 0.0)), 4) if has_rep else None,
+                "audited_within_divergence": round(float(d_info.get("within_cluster_divergence", 0.0)), 5) if has_rep else None,
                 "is_live_sensitive_peak": lyr == live_sensitive_layer,
+                "is_excluded_first": is_excluded,
                 "is_causal_sensitive_peak": lyr == audited_sensitive_layer,
                 "is_selected_to_edit": is_edit,
                 "is_selected_to_steer": is_steer,
@@ -264,7 +282,9 @@ class LayerSensitivityService:
         return {
             "analysis_mode": analysis_mode,
             "extraction_latency_ms": extraction_latency_ms,
+            "total_model_layers": num_layers,
             "candidate_layers": sorted(candidate_layers),
+            "excluded_first_layer": excluded_first_layer,
             "sensitive_layer": live_sensitive_layer,
             "sensitive_layer_divergence": live_stats_by_layer.get(live_sensitive_layer, {}).get("live_divergence", 0.0),
             "audited_sensitive_layer": audited_sensitive_layer,

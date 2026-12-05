@@ -386,10 +386,11 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function renderBaselineLayerLineGraph(la) {
+    const excl = la.excluded_first_layer != null ? `L${la.excluded_first_layer}` : "L0";
     document.getElementById("baselineSensitivePill").textContent =
-      `Sensitive Layer: L${la.sensitive_layer}`;
+      `Sensitive Layer (excl. ${excl}): L${la.sensitive_layer}`;
     document.getElementById("baselineEditPill").textContent =
-      `Selected Edit Layers: [${(la.selected_edit_layers || [16, 20, 24]).join(", ")}]`;
+      `Selected Target Layer: L${la.sensitive_layer}`;
 
     const host = document.getElementById("chartBaselineLayerLine");
     const layers = la.layers || [];
@@ -458,12 +459,24 @@ document.addEventListener("DOMContentLoaded", () => {
 
     // Mean divergence dashed curve
     const meanPts = layers.map((l, i) => `${xAt(i)},${yAt(l.live_divergence)}`);
-    svg += `<polyline fill="none" stroke="#fdd663" stroke-width="2.6" stroke-dasharray="6 3" points="${meanPts.join(" ")}"/>`;
+    svg += `<polyline fill="none" stroke="#fdd663" stroke-width="2.4" stroke-dasharray="6 3" points="${meanPts.join(" ")}"/>`;
+    const dense = layers.length > 12;
+    const peakLayerNum = peakIdx >= 0 ? layers[peakIdx].layer : -1;
     layers.forEach((l, i) => {
       const cx = xAt(i);
       const cy = yAt(l.live_divergence);
-      svg += `<circle cx="${cx}" cy="${cy}" r="${l.is_live_sensitive_peak ? 6 : 4}" fill="#fdd663" stroke="#131314" stroke-width="1.5"/>`;
-      svg += `<text x="${cx}" y="${H - 14}" text-anchor="middle" fill="${l.is_selected_to_edit ? "#c58af9" : "#e3e3e3"}" font-size="11" font-weight="700" font-family="JetBrains Mono, monospace">L${l.layer}${l.is_selected_to_edit ? "*" : ""}</text>`;
+      svg += `<circle cx="${cx}" cy="${cy}" r="${l.is_live_sensitive_peak ? 5.5 : dense ? 2.6 : 4}" fill="${l.is_excluded_first ? "#70757a" : "#fdd663"}" stroke="#131314" stroke-width="1.2"><title>Layer ${l.layer}: mean div ${Number(l.live_divergence).toFixed(5)}</title></circle>`;
+      const showTick =
+        !dense ||
+        l.layer === 0 ||
+        l.layer === layers[layers.length - 1].layer ||
+        l.is_selected_to_edit ||
+        (l.layer % 4 === 0 && Math.abs(l.layer - peakLayerNum) > 1);
+      if (showTick) {
+        const xLabelColor = l.is_selected_to_edit ? "#c58af9" : l.is_excluded_first ? "#70757a" : "#e3e3e3";
+        const xLabelSuffix = l.is_selected_to_edit ? "*" : l.is_excluded_first ? "(excl)" : "";
+        svg += `<text x="${cx}" y="${H - 14}" text-anchor="middle" fill="${xLabelColor}" font-size="${dense ? 9.5 : 11}" font-weight="700" font-family="JetBrains Mono, monospace">L${l.layer}${xLabelSuffix}</text>`;
+      }
     });
 
     // Legend
@@ -570,8 +583,12 @@ document.addEventListener("DOMContentLoaded", () => {
     const la = state.layerAnalysis;
 
     if (la) {
+      const excl = la.excluded_first_layer != null ? `L${la.excluded_first_layer}` : "L4";
+      const appliedMode = state.mitigationResults.layer_mitigation_applied
+        ? `Subspace Steered L${state.mitigationResults.applied_layer} + Phase 6`
+        : `Target L${la.sensitive_layer} + Phase 6`;
       document.getElementById("mitigationLayerSummaryTag").textContent =
-        `Sensitive: L${la.sensitive_layer} · Edited: [${(la.selected_edit_layers || [16, 20, 24]).join(", ")}] · Steered: L${la.selected_steering_layer}`;
+        `Excluded: ${excl} · Mitigated Layer: L${la.sensitive_layer} · ${appliedMode}`;
     }
 
     // Consistency Gain Strip
@@ -680,8 +697,8 @@ document.addEventListener("DOMContentLoaded", () => {
             </div>
             <div class="answer-body">${escapeHtml(m.answer || "(No mitigation output)")}</div>
             <div class="answer-foot">
-              <span>${escapeHtml(m.semantic_relation || "")}</span>
-              <span>+${Number(m.verification_overhead_ms || m.latency_ms || 0).toFixed(1)} ms overhead</span>
+              <span>${escapeHtml(m.semantic_relation || "")}${m.applied_layer ? ` · Layer ${m.applied_layer}` : ""}</span>
+              <span>${Number(m.latency_ms || 0).toFixed(1)} ms (${Number(m.verification_overhead_ms || 0).toFixed(1)} ms router)</span>
             </div>
           </div>
         </div>
@@ -784,15 +801,16 @@ document.addEventListener("DOMContentLoaded", () => {
         `Causal specificity: ${Number(la.audited_causal_specificity || 0).toFixed(3)}`;
 
       const editCfg = la.edit_config || {};
+      const excl = la.excluded_first_layer != null ? `L${la.excluded_first_layer}` : "L4";
       document.getElementById("kpiSelectedEditLayers").textContent =
-        `[${(la.selected_edit_layers || [16, 20, 24]).join(", ")}]`;
+        `Layer ${la.sensitive_layer}`;
       document.getElementById("kpiSelectedEditSub").textContent =
-        `CREME LoRA r=${editCfg.rank || 16}, α=${editCfg.lora_alpha || 32}`;
+        `Dynamic non-first peak (excluded ${excl})`;
 
       document.getElementById("kpiSelectedSteerLayer").textContent =
         `Layer ${la.selected_steering_layer}`;
       document.getElementById("kpiSelectedSteerSub").textContent =
-        `Subspace rank ${editCfg.steering_rank || 2}, α=${editCfg.steering_strength || 0.5}`;
+        `Subspace rank ${editCfg.steering_rank || 2}, α=${editCfg.steering_strength || 0.5} + Phase 6`;
 
       renderLayerSensitivityChart(la);
       renderVariantLayerHeatmap(la);
@@ -837,10 +855,12 @@ document.addEventListener("DOMContentLoaded", () => {
       if (row.is_live_sensitive_peak) tr.classList.add("row-sensitive-peak");
 
       let roleBadge = `<span class="role-pill monitored">Monitored</span>`;
-      if (row.role === "edit_and_steer") {
-        roleBadge = `<span class="role-pill edit-steer">✓ Edit (LoRA) + Steer</span>`;
+      if (row.role === "edit_and_steer" || row.role === "steer") {
+        roleBadge = `<span class="role-pill edit-steer">✓ Selected &amp; Mitigated</span>`;
       } else if (row.role === "edit_lora") {
-        roleBadge = `<span class="role-pill edit-lora">✓ Selected to Edit (LoRA)</span>`;
+        roleBadge = `<span class="role-pill edit-lora">✓ Selected to Edit</span>`;
+      } else if (row.role === "excluded_first") {
+        roleBadge = `<span class="role-pill monitored">Excluded (First Layer)</span>`;
       }
 
       const peakTags = [
@@ -848,12 +868,16 @@ document.addEventListener("DOMContentLoaded", () => {
         row.is_causal_sensitive_peak ? `<span class="peak-tag">CAUSAL PEAK</span>` : "",
       ].join("");
 
+      const causalStr = row.causal_specificity != null ? Number(row.causal_specificity).toFixed(4) : "—";
+      const restorStr = row.mean_causal_restoration != null ? Number(row.mean_causal_restoration).toFixed(4) : "—";
+      const sepStr = row.separation_ratio != null ? `${Number(row.separation_ratio).toFixed(2)}×` : "—";
+
       tr.innerHTML = `
         <td style="font-family:var(--font-mono);font-weight:600;">Layer ${row.layer}${peakTags}</td>
         <td style="font-family:var(--font-mono);">${Number(row.live_divergence).toFixed(5)}</td>
-        <td style="font-family:var(--font-mono);">${Number(row.causal_specificity).toFixed(4)}</td>
-        <td style="font-family:var(--font-mono);">${Number(row.mean_causal_restoration).toFixed(4)}</td>
-        <td style="font-family:var(--font-mono);">${Number(row.separation_ratio).toFixed(2)}×</td>
+        <td style="font-family:var(--font-mono);">${causalStr}</td>
+        <td style="font-family:var(--font-mono);">${restorStr}</td>
+        <td style="font-family:var(--font-mono);">${sepStr}</td>
         <td>${roleBadge}</td>
       `;
       tbody.appendChild(tr);
@@ -865,18 +889,19 @@ document.addEventListener("DOMContentLoaded", () => {
     const layers = la.layers || [];
     if (!layers.length) return;
 
-    const W = 480;
+    const W = 520;
     const H = 220;
-    const padL = 40;
-    const padR = 16;
+    const padL = 36;
+    const padR = 14;
     const padT = 26;
     const padB = 38;
     const plotW = W - padL - padR;
     const plotH = H - padT - padB;
-    const maxLive = Math.max(...layers.map((d) => d.live_divergence), 0.001);
-    const maxCausal = Math.max(...layers.map((d) => d.causal_specificity), 0.001);
+    const maxLive = Math.max(...layers.map((d) => d.live_divergence || 0), 0.001);
+    const maxCausal = Math.max(...layers.map((d) => d.causal_specificity || 0), 0.001);
     const colW = plotW / layers.length;
-    const barW = Math.min(20, colW * 0.28);
+    const dense = layers.length > 12;
+    const barW = dense ? Math.max(6, colW * 0.65) : Math.min(20, colW * 0.28);
 
     let svg = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">`;
     for (let g = 0; g <= 4; g++) {
@@ -886,30 +911,36 @@ document.addEventListener("DOMContentLoaded", () => {
 
     layers.forEach((d, idx) => {
       const cx = padL + idx * colW + colW / 2;
-      const liveH = Math.max(4, (d.live_divergence / maxLive) * (plotH - 16));
-      const causalH = Math.max(4, (d.causal_specificity / maxCausal) * (plotH - 16));
+      const liveH = Math.max(3, ((d.live_divergence || 0) / maxLive) * (plotH - 14));
 
       if (d.is_selected_to_edit) {
-        svg += `<rect x="${cx - colW * 0.44}" y="${padT - 4}" width="${colW * 0.88}" height="${plotH + 10}" rx="5" fill="rgba(197,138,249,0.08)" stroke="rgba(197,138,249,0.55)" stroke-dasharray="4 3"/>`;
-        svg += `<text x="${cx}" y="${padT + 9}" text-anchor="middle" fill="#c58af9" font-size="8" font-weight="700">${d.is_selected_to_steer ? "EDIT+STEER" : "EDIT"}</text>`;
+        svg += `<rect x="${cx - colW * 0.48}" y="${padT - 4}" width="${colW * 0.96}" height="${plotH + 10}" rx="4" fill="rgba(197,138,249,0.10)" stroke="rgba(197,138,249,0.65)" stroke-dasharray="3 2"/>`;
+        svg += `<text x="${cx}" y="${padT + 8}" text-anchor="middle" fill="#c58af9" font-size="8" font-weight="700">TARGET</text>`;
       }
 
-      const liveColor = d.is_live_sensitive_peak ? "#fdd663" : "#8ab4f8";
-      const liveX = cx - barW - 2;
+      const liveColor = d.is_live_sensitive_peak ? "#fdd663" : d.is_excluded_first ? "#70757a" : "#8ab4f8";
+      const liveX = dense ? cx - barW / 2 : cx - barW - 2;
       const liveY = padT + plotH - liveH;
-      svg += `<rect x="${liveX}" y="${liveY}" width="${barW}" height="${liveH}" rx="3" fill="${liveColor}"/>`;
+      svg += `<rect x="${liveX}" y="${liveY}" width="${barW}" height="${liveH}" rx="2" fill="${liveColor}"><title>Layer ${d.layer}: div=${Number(d.live_divergence).toFixed(5)}</title></rect>`;
 
-      const causalX = cx + 2;
-      const causalY = padT + plotH - causalH;
-      svg += `<rect x="${causalX}" y="${causalY}" width="${barW}" height="${causalH}" rx="3" fill="#c58af9" opacity="0.85"/>`;
+      if (d.causal_specificity != null) {
+        const causalH = Math.max(3, (d.causal_specificity / maxCausal) * (plotH - 14));
+        const causalX = dense ? cx - barW / 4 : cx + 2;
+        const causalW = dense ? barW / 2 : barW;
+        const causalY = padT + plotH - causalH;
+        svg += `<rect x="${causalX}" y="${causalY}" width="${causalW}" height="${causalH}" rx="2" fill="#c58af9" opacity="0.72"><title>Layer ${d.layer}: causal specificity=${d.causal_specificity}</title></rect>`;
+      }
 
-      svg += `<text x="${cx}" y="${H - 14}" text-anchor="middle" fill="${d.is_live_sensitive_peak ? "#fdd663" : "#e3e3e3"}" font-size="10.5" font-weight="700" font-family="JetBrains Mono, monospace">L${d.layer}</text>`;
+      const showTick = !dense || d.layer === 0 || d.layer === layers[layers.length - 1].layer || d.is_selected_to_edit || d.layer % 4 === 0;
+      if (showTick) {
+        svg += `<text x="${cx}" y="${H - 14}" text-anchor="middle" fill="${d.is_live_sensitive_peak ? "#fdd663" : "#e3e3e3"}" font-size="${dense ? 8.5 : 10.5}" font-weight="700" font-family="JetBrains Mono, monospace">L${d.layer}</text>`;
+      }
     });
 
     svg += `<rect x="${padL}" y="5" width="8" height="8" rx="2" fill="#8ab4f8"/>`;
-    svg += `<text x="${padL + 12}" y="12" fill="#9aa0a6" font-size="9">Live Divergence</text>`;
-    svg += `<rect x="${padL + 115}" y="5" width="8" height="8" rx="2" fill="#c58af9"/>`;
-    svg += `<text x="${padL + 127}" y="12" fill="#9aa0a6" font-size="9">Causal Specificity</text>`;
+    svg += `<text x="${padL + 12}" y="12" fill="#9aa0a6" font-size="9">Live Divergence (All Layers)</text>`;
+    svg += `<rect x="${padL + 150}" y="5" width="8" height="8" rx="2" fill="#c58af9"/>`;
+    svg += `<text x="${padL + 162}" y="12" fill="#9aa0a6" font-size="9">Audited Causal Anchors</text>`;
     svg += `</svg>`;
     host.innerHTML = svg;
   }
@@ -921,19 +952,23 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!layers.length || !variantLabels.length) return;
 
     const maxVal = Math.max(...layers.flatMap((l) => l.per_variant_divergence || []), 0.01);
-    const W = 480;
+    const W = 520;
     const rowH = 38;
-    const padL = 74;
+    const padL = 70;
     const padT = 28;
-    const padR = 12;
+    const padR = 10;
     const padB = 18;
     const H = padT + variantLabels.length * rowH + padB;
     const cellW = (W - padL - padR) / layers.length;
+    const dense = layers.length > 12;
 
     let svg = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">`;
     layers.forEach((l, cIdx) => {
       const cx = padL + cIdx * cellW + cellW / 2;
-      svg += `<text x="${cx}" y="16" text-anchor="middle" fill="${l.is_selected_to_edit ? "#c58af9" : "#9aa0a6"}" font-size="10" font-weight="700" font-family="JetBrains Mono, monospace">L${l.layer}${l.is_selected_to_edit ? "*" : ""}</text>`;
+      const showLbl = !dense || l.layer === 0 || l.layer === layers[layers.length - 1].layer || l.is_selected_to_edit || l.layer % 4 === 0;
+      if (showLbl) {
+        svg += `<text x="${cx}" y="16" text-anchor="middle" fill="${l.is_selected_to_edit ? "#c58af9" : "#9aa0a6"}" font-size="${dense ? 8.5 : 10}" font-weight="700" font-family="JetBrains Mono, monospace">L${l.layer}${l.is_selected_to_edit ? "*" : ""}</text>`;
+      }
     });
 
     variantLabels.forEach((vLabel, rIdx) => {
@@ -942,15 +977,17 @@ document.addEventListener("DOMContentLoaded", () => {
       layers.forEach((l, cIdx) => {
         const val = (l.per_variant_divergence || [])[rIdx] ?? 0;
         const norm = Math.min(1, val / maxVal);
-        const cx = padL + cIdx * cellW + 3;
+        const cx = padL + cIdx * cellW + 1.5;
         const cy = ry + 3;
-        const cw = cellW - 6;
+        const cw = Math.max(4, cellW - 3);
         const ch = rowH - 6;
         const r = Math.round(45 + norm * 200);
         const g = Math.round(125 + (1 - Math.abs(norm - 0.5) * 2) * 60 - norm * 40);
         const b = Math.round(215 - norm * 155);
-        svg += `<rect x="${cx}" y="${cy}" width="${cw}" height="${ch}" rx="4" fill="rgba(${r},${g},${b},${0.28 + norm * 0.62})" stroke="${l.is_selected_to_edit ? "rgba(197,138,249,0.5)" : "rgba(255,255,255,0.08)"}"/>`;
-        svg += `<text x="${cx + cw / 2}" y="${cy + ch / 2 + 4}" text-anchor="middle" fill="#e3e3e3" font-size="9.5" font-family="JetBrains Mono, monospace">${val.toFixed(3)}</text>`;
+        svg += `<rect x="${cx}" y="${cy}" width="${cw}" height="${ch}" rx="3" fill="rgba(${r},${g},${b},${0.28 + norm * 0.62})" stroke="${l.is_selected_to_edit ? "rgba(197,138,249,0.7)" : "rgba(255,255,255,0.06)"}"><title>${escapeHtml(vLabel)} · Layer ${l.layer}: ${val.toFixed(4)}</title></rect>`;
+        if (!dense) {
+          svg += `<text x="${cx + cw / 2}" y="${cy + ch / 2 + 4}" text-anchor="middle" fill="#e3e3e3" font-size="9.5" font-family="JetBrains Mono, monospace">${val.toFixed(3)}</text>`;
+        }
       });
     });
 

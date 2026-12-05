@@ -257,18 +257,21 @@ class TestLayerSensitivityAndQwenParsing:
             "Find 7^25 mod 13.",
         ]
         la = LayerSensitivityService.analyze_cohort(prompts)
-        assert la["candidate_layers"] == [4, 8, 12, 16, 20, 24]
-        assert la["sensitive_layer"] in la["candidate_layers"]
-        assert la["selected_edit_layers"] == [16, 20, 24]
-        assert la["selected_steering_layer"] == 16
-        assert len(la["layers"]) == 6
+        assert la["candidate_layers"] == list(range(28))
+        assert la["excluded_first_layer"] == 0
+        assert la["sensitive_layer"] in list(range(1, 28))
+        assert la["selected_edit_layers"] == [la["sensitive_layer"]]
+        assert la["selected_steering_layer"] == la["sensitive_layer"]
+        assert len(la["layers"]) == 28
 
         service = InferenceService()
         base_only = service.run_baseline(session_id="test_base_layers", prompts=prompts, reference_answer="7")
-        assert "layer_analysis" in base_only and base_only["layer_analysis"]["sensitive_layer"] in [4, 8, 12, 16, 20, 24]
+        assert "layer_analysis" in base_only and base_only["layer_analysis"]["sensitive_layer"] in list(range(1, 28))
 
         res = service.run_both(session_id="test_sess_layers", prompts=prompts, reference_answer="7")
         assert "layer_analysis" in res and res["layer_analysis"] is not None
+        assert res["mitigation"]["applied_layer"] == res["layer_analysis"]["sensitive_layer"]
+        assert res["mitigation"]["excluded_first_layer"] == 0
         pm = res["metrics"]["pairwise_matrices"]
         assert len(pm["baseline"]) == 4 and len(pm["baseline"][0]) == 4
         assert len(pm["mitigation"]) == 4 and len(pm["mitigation"][0]) == 4

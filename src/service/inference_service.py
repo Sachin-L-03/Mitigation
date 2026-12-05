@@ -107,9 +107,30 @@ class InferenceService:
             if layer_analysis is None:
                 layer_analysis = base_run.get("layer_analysis")
 
-        # Stage 3A: Layer-level sensitivity profiling & causal edit-layer selection
+        # Stage 3A: Layer-level sensitivity profiling & dynamic non-first layer selection
         if layer_analysis is None:
             layer_analysis = LayerSensitivityService.analyze_cohort(prompts)
+
+        target_layer = int(layer_analysis.get("sensitive_layer", 16))
+        steering_strength = float(
+            layer_analysis.get("edit_config", {}).get("steering_strength", 0.5)
+        )
+
+        # Stage 3B: Apply dynamic layer mitigation at the selected non-first sensitive layer
+        layer_mitigated_candidates = list(baseline_candidates)
+        layer_latencies = [0.0] * len(prompts)
+        layer_mitigation_applied = False
+        try:
+            steered_out = self.model_manager.generate_with_layer_mitigation(
+                prompts=prompts,
+                target_layer=target_layer,
+                steering_strength=steering_strength,
+            )
+            if steered_out is not None:
+                layer_mitigated_candidates, layer_latencies, _ = steered_out
+                layer_mitigation_applied = True
+        except Exception as e:
+            logger.warning(f"Dynamic layer-{target_layer} mitigation fallback to baseline candidates: {e}")
 
         clean_ref = reference_answer.strip() if reference_answer and reference_answer.strip() else None
         gold_item = self._build_gold_item(clean_ref) if clean_ref else None
@@ -125,10 +146,11 @@ class InferenceService:
             t0 = time.perf_counter()
             err_msg = None
             base_ans = baseline_candidates[idx]
+            layer_ans = layer_mitigated_candidates[idx]
 
             # Reorder prompts so prompt idx is primary, preserving surrounding context
             aligned_prompts = [p_text] + [p for j, p in enumerate(prompts) if j != idx]
-            aligned_cands = [base_ans] + [c for j, c in enumerate(baseline_candidates) if j != idx]
+            aligned_cands = [layer_ans] + [c for j, c in enumerate(layer_mitigated_candidates) if j != idx]
 
             try:
                 res: EvidenceRouterResult = self.router.route(
@@ -173,8 +195,12 @@ class InferenceService:
                 "prompt_index": idx,
                 "prompt_text": p_text,
                 "baseline_answer": base_ans,
+                "layer_mitigated_answer": layer_ans,
+                "applied_layer": target_layer,
+                "layer_mitigation_applied": layer_mitigation_applied,
+                "layer_intervention_ms": round(layer_latencies[idx], 2),
                 "answer": final_ans,
-                "latency_ms": round(mitigation_lat_ms, 2),
+                "latency_ms": round(mitigation_lat_ms + layer_latencies[idx], 2),
                 "verification_overhead_ms": round(overhead_ms, 2),
                 "verification_route": route_desc,
                 "verification_state": v_state,
@@ -197,6 +223,9 @@ class InferenceService:
             "condition": exp_cond.value,
             "model_name": self.model_manager.model_name,
             "mock_mode": self.model_manager.mock_mode,
+            "applied_layer": target_layer,
+            "excluded_first_layer": layer_analysis.get("excluded_first_layer"),
+            "layer_mitigation_applied": layer_mitigation_applied,
             "total_latency_ms": round(total_lat_ms, 2),
             "layer_analysis": layer_analysis,
             "results": results,

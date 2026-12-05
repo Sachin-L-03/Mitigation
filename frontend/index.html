@@ -132,12 +132,12 @@
         <div class="chart-card" id="baselineLayerGraphCard">
           <div class="chart-card-header">
             <div>
-              <h3 class="chart-title">Where All 4 Prompts Diverge Across Layers (Sensitive Layer)</h3>
-              <p class="chart-subtitle">Mean cosine activation divergence of Original &amp; Variants 1–3 across transformer layers L4–L24</p>
+              <h3 class="chart-title">Where All 4 Prompts Diverge Across All Layers (Sensitive Layer)</h3>
+              <p class="chart-subtitle">Mean cosine activation divergence of Original &amp; Variants 1–3 across all 28 layers (L0–L27)</p>
             </div>
             <div class="layer-pill-group">
-              <span class="highlight-pill sensitive" id="baselineSensitivePill">Sensitive Layer: L--</span>
-              <span class="highlight-pill edit" id="baselineEditPill">Edit Layers: [16, 20, 24]</span>
+              <span class="highlight-pill sensitive" id="baselineSensitivePill">Sensitive Layer (excl. L0): L--</span>
+              <span class="highlight-pill edit" id="baselineEditPill">Target Layer: L--</span>
             </div>
           </div>
           <div class="svg-host" id="chartBaselineLayerLine"></div>
@@ -158,7 +158,7 @@
           <div class="block-title-group">
             <span class="dot-tag mitigated"></span>
             <h2 class="block-title">Mitigation Framework Results</h2>
-            <span class="subtle-tag" id="mitigationLayerSummaryTag">Sensitive: L-- · Edited: [16, 20, 24] · Steered: L16</span>
+            <span class="subtle-tag" id="mitigationLayerSummaryTag">Excluded: L0 · Mitigated Layer: L--</span>
           </div>
         </div>
 
@@ -218,8 +218,8 @@
           <div class="viz-section-card">
             <div class="chart-card-header">
               <div>
-                <h3 class="chart-title">Sensitive Layer Discovery &amp; Selected Edit Layers</h3>
-                <p class="chart-subtitle">Live activation divergence vs. audited causal specificity across L4–L24</p>
+                <h3 class="chart-title">Sensitive Layer Discovery &amp; Selected Target Layer (All 28 Layers)</h3>
+                <p class="chart-subtitle">Live activation divergence across L0–L27 vs. audited causal anchors</p>
               </div>
               <span class="subtle-tag" id="layerAnalysisModeBadge">Live GPU Activations</span>
             </div>
@@ -236,13 +236,13 @@
                 <div class="layer-kpi-sub" id="kpiCausalPeakSub">--</div>
               </div>
               <div class="layer-kpi-box kpi-edit">
-                <div class="layer-kpi-label">Selected Edit Layers (LoRA)</div>
-                <div class="layer-kpi-value" id="kpiSelectedEditLayers">[16, 20, 24]</div>
+                <div class="layer-kpi-label">Selected Target Layer</div>
+                <div class="layer-kpi-value" id="kpiSelectedEditLayers">Layer --</div>
                 <div class="layer-kpi-sub" id="kpiSelectedEditSub">--</div>
               </div>
               <div class="layer-kpi-box kpi-steer">
-                <div class="layer-kpi-label">Selected Steering Layer</div>
-                <div class="layer-kpi-value" id="kpiSelectedSteerLayer">Layer 16</div>
+                <div class="layer-kpi-label">Applied Mitigation</div>
+                <div class="layer-kpi-value" id="kpiSelectedSteerLayer">Layer --</div>
                 <div class="layer-kpi-sub" id="kpiSelectedSteerSub">--</div>
               </div>
             </div>
